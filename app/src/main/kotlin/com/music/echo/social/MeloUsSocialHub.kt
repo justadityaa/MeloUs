@@ -175,6 +175,7 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
   var threadPeers by remember { mutableStateOf<List<String>>(emptyList()) }
   val presencePrefs = remember(context,uid) { context.getSharedPreferences("melous_presence", Context.MODE_PRIVATE) }
   var sharePresence by remember(uid) { mutableStateOf(presencePrefs.getBoolean(uid,false)) }
+  var lockScreenPreviews by remember(uid) { mutableStateOf(MeloUsPush.lockScreenPreviews(context, uid)) }
   var avatars by remember { mutableStateOf<Map<String,android.graphics.Bitmap>>(emptyMap()) }
   var activityTimes by remember { mutableStateOf<Map<String,Long>>(emptyMap()) }
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -482,6 +483,17 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
           }
           item {
             Text("Account privacy", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Column(Modifier.weight(1f)) {
+                Text("Show messages on lock screen")
+                Text("Anyone who can see your lock screen may read the preview. Android notification privacy settings still apply.",
+                  style = MaterialTheme.typography.bodySmall)
+              }
+              Switch(checked = lockScreenPreviews, onCheckedChange = { enabled ->
+                MeloUsPush.setLockScreenPreviews(context, uid, enabled)
+                lockScreenPreviews = enabled
+              })
+            }
             Text("Your messages are stored in Firebase and readable by conversation participants. They are not end-to-end encrypted.", style = MaterialTheme.typography.bodySmall)
             Text("Account removal requires an owner review. Other participants' conversation history may be retained.", style = MaterialTheme.typography.bodySmall)
             if (deletionStatus == "pending") {

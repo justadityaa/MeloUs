@@ -25,6 +25,19 @@ import java.util.UUID
 internal object MeloUsPush {
   private const val CHANNEL = "melous_private_messages_v1"
   private const val PREFS = "melous_push_installation"
+
+  fun lockScreenPreviews(context: Context, uid: String): Boolean =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("lock_preview:" + uid, true)
+
+  fun setLockScreenPreviews(context: Context, uid: String, enabled: Boolean) {
+    if (FirebaseAuth.getInstance().currentUser?.uid != uid) return
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+      .putBoolean("lock_preview:" + uid, enabled).apply()
+    // Clear existing previews when privacy preference changes, without touching music playback.
+    val manager = context.getSystemService(NotificationManager::class.java)
+    manager?.activeNotifications?.filter { it.tag == "melous-social-" + uid }
+      ?.forEach { manager.cancel(it.tag, it.id) }
+  }
   @Synchronized private fun deviceId(context: Context): String {
     val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     return p.getString("device", null) ?: UUID.randomUUID().toString().also {
@@ -63,6 +76,11 @@ internal object MeloUsPush {
         .collection("pushDevices").document(deviceId(context)).delete()
     }
     auth.signOut()
+    if (uid != null) {
+      val manager = context.getSystemService(NotificationManager::class.java)
+      manager?.activeNotifications?.filter { it.tag == "melous-social-" + uid }
+        ?.forEach { manager.cancel(it.tag, it.id) }
+    }
     if (BuildConfig.MELOUS_SOCIAL_BETA) {
       runCatching {
         val messaging = FirebaseMessaging.getInstance()
@@ -109,7 +127,7 @@ internal object MeloUsPush {
       .setStyle(NotificationCompat.BigTextStyle().bigText(content))
       .setPublicVersion(public)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setVisibility(if (lockScreenPreviews(context, uid)) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
       .setContentIntent(pending)
       .setAutoCancel(true)
     if (Build.VERSION.SDK_INT >= 24) {

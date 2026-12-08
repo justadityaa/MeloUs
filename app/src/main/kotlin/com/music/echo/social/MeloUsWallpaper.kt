@@ -11,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -57,13 +59,11 @@ internal class MeloUsWallpaperState(private val context: Context, uid: String, p
     private set
 
   suspend fun load() {
-    if (choice == "custom") {
-      val decoded = withContext(Dispatchers.IO) {
-        runCatching { file.openRead().use { BitmapFactory.decodeStream(it) } }.getOrNull()
-      }
-      bitmap = decoded
-      if (decoded == null) select("none")
+    val decoded = withContext(Dispatchers.IO) {
+      runCatching { file.openRead().use { BitmapFactory.decodeStream(it) } }.getOrNull()
     }
+    bitmap = decoded
+    if (choice == "custom" && decoded == null) select("none")
   }
 
   fun select(value: String) {
@@ -79,7 +79,7 @@ internal class MeloUsWallpaperState(private val context: Context, uid: String, p
     prefs.edit().putFloat(key + "_shade", shade).apply()
   }
 
-  suspend fun import(uri: Uri) {
+  suspend fun importPhoto(uri: Uri) {
     if (busy) return
     busy = true
     error = null
@@ -156,13 +156,13 @@ internal fun MeloUsWallpaperBackground(state: MeloUsWallpaperState, modifier: Mo
 internal fun MeloUsWallpaperPicker(state: MeloUsWallpaperState) {
   val scope = rememberCoroutineScope()
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-    if (uri != null) scope.launch { state.import(uri) }
+    if (uri != null) scope.launch { state.importPhoto(uri) }
   }
   if (state.showPicker) AlertDialog(
     onDismissRequest = { if (!state.busy) state.showPicker = false },
     title = { Text("Chat wallpaper") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+      Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("Only visible on this device. Each chat can have a different wallpaper.", style = MaterialTheme.typography.bodySmall)
         Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(12.dp))
           .background(MaterialTheme.colorScheme.surfaceVariant)) {
