@@ -149,12 +149,23 @@ fun ListenTogetherSettings(
       servers = servers,
       currentUrl = serverUrl,
       onSelect = { server ->
-        serverUrl = server.url
+        if (roomState == null) {
+          viewModel.disconnect()
+          serverUrl = server.url
+        }
         showServerUrlDialog = false
       },
       onUseCustom = { customUrl ->
-        serverUrl = customUrl
-        showServerUrlDialog = false
+        if (roomState == null) {
+          val uri = android.net.Uri.parse(customUrl)
+          if (uri.scheme == "wss" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+            viewModel.disconnect()
+            serverUrl = customUrl
+            showServerUrlDialog = false
+          } else {
+            Toast.makeText(context, "Enter a secure wss:// server URL", Toast.LENGTH_SHORT).show()
+          }
+        }
       },
       onDismiss = { showServerUrlDialog = false },
     )
@@ -341,6 +352,15 @@ fun ListenTogetherSettings(
         title = stringResource(R.string.settings),
         items =
           listOf(
+            Material3SettingsItem(
+              icon = painterResource(R.drawable.cloud),
+              title = { Text(stringResource(R.string.listen_together_choose_server)) },
+              description = { Text(selectedServer?.name ?: serverUrl) },
+              onClick = {
+                if (roomState == null) showServerUrlDialog = true
+                else Toast.makeText(context, "Leave the room before changing servers", Toast.LENGTH_SHORT).show()
+              },
+            ),
             Material3SettingsItem(
               icon = painterResource(R.drawable.settings),
               title = { Text(stringResource(R.string.listen_together_logs)) },
