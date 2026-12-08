@@ -1,8 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function activeAccount(uid) {
+      return !exists(/databases/$(database)/documents/deletionRequests/$(uid))
+        || get(/databases/$(database)/documents/deletionRequests/$(uid)).data.status == 'pending';
+    }
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null && activeAccount(request.auth.uid);
     }
     function me(uid) {
       return signedIn() && request.auth.uid == uid;
@@ -101,7 +105,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
     match /deletionRequests/{uid} {
-      allow get: if me(uid);
+      allow get: if request.auth != null && request.auth.uid == uid;
       allow list: if false;
       allow create: if me(uid) && profileExists(uid)
         && request.resource.data.keys().hasOnly(['status','createdAt'])
@@ -122,13 +126,15 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time
         && profileExists(request.auth.uid) && profileExists(request.resource.data.recipient)
+        && activeAccount(request.resource.data.recipient)
         && !blocked(request.auth.uid,request.resource.data.recipient)
         && !exists(/databases/$(database)/documents/friendships/$(request.resource.data.recipient + '_' + request.auth.uid));
       allow update: if signedIn() && resource.data.recipient == request.auth.uid
         && resource.data.status == 'pending'
         && request.resource.data.status == 'accepted'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && !blocked(resource.data.sender,resource.data.recipient);
+        && !blocked(resource.data.sender,resource.data.recipient)
+        && activeAccount(resource.data.sender);
       allow delete: if participant(resource.data);
     }
     function member(d) {
@@ -137,6 +143,7 @@ service cloud.firestore {
     }
     function canMessage(d) {
       return member(d) && accepted(d.members[0],d.members[1])
+        && activeAccount(d.members[0]) && activeAccount(d.members[1])
         && !blocked(d.members[0],d.members[1]);
     }
     match /threads/{thread} {

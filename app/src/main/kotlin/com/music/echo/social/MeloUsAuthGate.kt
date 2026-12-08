@@ -63,7 +63,12 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
       profileReady = null
       profileError = false
       try {
-        profileReady = db.collection("profiles").document(uid).get().await().exists()
+        val deletion = db.collection("deletionRequests").document(uid).get().await().getString("status")
+        if (deletion == "processing" || deletion == "completed") {
+          auth?.signOut()
+        } else {
+          profileReady = db.collection("profiles").document(uid).get().await().exists()
+        }
       } catch (e: CancellationException) { throw e }
       catch (_: Exception) { profileError = true }
     }

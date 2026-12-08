@@ -20,3 +20,6 @@ This revision adds bounded 128px JPEG avatars (maximum 24 KiB in separate Firest
 ## Conversation history and deletion requests
 Chats now have a separate conversation tab, retain read-only access after removing a friend, and load older messages in pages of 100. Blocked accounts cannot send new messages under the rules.
 The client submits a private, cancellable deletion request under deletionRequests/{uid}. This is not automatic account erasure. A trusted project operator must review the queue and implement/verify an authorized cleanup procedure before calling this feature complete. Do not delete the Auth record alone: this leaves orphaned profile data. Operator review must account for username reservation, avatars, presence, friendship links, private subcollections, reports, shared chat retention, revoked sessions and backup retention. No client may set a request to completed. No service account credentials are included. The UI discloses the pending state and the absence of end-to-end encryption.
+
+## Owner operations
+See OPERATOR.md for manual report review and explicit, default-read-only account deletion tooling. The operator is not hosted, no production deletion has been executed, and a reviewed user-originated request plus explicit UID confirmation are required for erasure. Production must use the tested lock-aware rules before execution.

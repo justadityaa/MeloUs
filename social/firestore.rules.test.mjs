@@ -99,3 +99,25 @@ test('account deletion requests are private, authentic and cancellable before re
   await assertFails(updateDoc(request(a),{status:'completed'}));
   await assertSucceeds(deleteDoc(request(a)));
 });
+
+test('operator-locked account cannot write or send and other participants keep history', async()=>{
+  await assertSucceeds(register('lockeduser','locked_user'));
+  await assertSucceeds(register('lockfriend','lock_friend'));
+  const a=db('lockeduser'), b=db('lockfriend');
+  const f=d=>doc(d,'friendships','lockeduser_lockfriend');
+  const req=d=>doc(d,'deletionRequests','lockeduser');
+  await assertSucceeds(setDoc(f(a),{sender:'lockeduser',recipient:'lockfriend',status:'pending',createdAt:serverTimestamp()}));
+  await assertSucceeds(updateDoc(f(b),{status:'accepted'}));
+  const th=d=>doc(d,'threads','lockeduser_lockfriend');
+  const msg=(d,id)=>doc(d,'threads','lockeduser_lockfriend','messages',id);
+  await assertSucceeds(setDoc(th(a),{members:['lockeduser','lockfriend'],createdAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(msg(a,'before'),{sender:'lockeduser',text:'before',createdAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(req(a),{status:'pending',createdAt:serverTimestamp()}));
+  await env.withSecurityRulesDisabled(async c=>updateDoc(req(c.firestore()),{status:'processing'}));
+  await assertFails(updateDoc(user(a,'lockeduser'),{displayName:'new'}));
+  await assertFails(deleteDoc(req(a)));
+  await assertFails(setDoc(msg(a,'after'),{sender:'lockeduser',text:'after',createdAt:serverTimestamp()}));
+  await assertFails(setDoc(msg(b,'after'),{sender:'lockfriend',text:'after',createdAt:serverTimestamp()}));
+  await assertSucceeds(getDoc(msg(b,'before')));
+  await assertSucceeds(getDoc(req(a)));
+});
