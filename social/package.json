@@ -1,0 +1,13 @@
+{
+  "name": "melous-social-rules",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:rules": "firebase emulators:exec --only firestore --project demo-melous-social \"node --test firestore.rules.test.mjs\""
+  },
+  "devDependencies": {
+    "firebase-tools": "^14.0.0",
+    "@firebase/rules-unit-testing": "^4.0.0",
+    "firebase": "^11.0.0"
+  }
+}
