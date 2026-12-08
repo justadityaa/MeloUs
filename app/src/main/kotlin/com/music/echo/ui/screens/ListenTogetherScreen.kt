@@ -97,6 +97,8 @@ import echo.music.iad1tya.ui.component.Material3SettingsItem
 import echo.music.iad1tya.ui.utils.backToMain
 import echo.music.iad1tya.utils.rememberPreference
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -125,12 +127,6 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
   val invitedRoom by remember(inviteHandle) {
     inviteHandle?.getStateFlow("melous_invited_room", "") ?: kotlinx.coroutines.flow.MutableStateFlow("")
   }.collectAsState()
-  LaunchedEffect(invitedRoom) {
-    if (invitedRoom.matches(Regex("^[A-Z0-9]{8}$"))) {
-      roomCodeInput = invitedRoom
-      inviteHandle?.set("melous_invited_room", "")
-    }
-  }
   var usernameInput by rememberSaveable { mutableStateOf(savedUsername) }
 
   var isCreatingRoom by rememberSaveable { mutableStateOf(false) }
@@ -183,6 +179,42 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
         else -> {}
       }
     }
+  }
+
+  // The user has already accepted the invitation in their private conversation.
+  // Send one join request using the existing account; host approval remains required.
+  LaunchedEffect(invitedRoom) {
+    if (!invitedRoom.matches(Regex("^[A-Z0-9]{8}$"))) return@LaunchedEffect
+    roomCodeInput = invitedRoom
+    if (listenTogetherManager.isInRoom) {
+      if (roomState?.roomCode != invitedRoom) {
+        Toast.makeText(context, "Leave your current room before accepting another invitation.", Toast.LENGTH_LONG).show()
+      }
+      inviteHandle?.set("melous_invited_room", "")
+      return@LaunchedEffect
+    }
+    if (isJoiningRoom || isCreatingRoom) return@LaunchedEffect
+    var username = savedUsername.trim()
+    if (username.isBlank()) {
+      try {
+        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        if (uid != null) {
+          username = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            .collection("profiles").document(uid).get().await().getString("username").orEmpty().trim()
+        }
+      } catch (e: CancellationException) { throw e }
+      catch (_: Exception) { /* Manual retry remains available. */ }
+    }
+    if (username.isNotBlank()) {
+      usernameInput = username
+      savedUsername = username
+      isJoiningRoom = true
+      joinErrorMessage = null
+      listenTogetherManager.joinRoom(invitedRoom, username)
+    } else {
+      joinErrorMessage = "Could not load your username. Enter it to retry."
+    }
+    inviteHandle?.set("melous_invited_room", "")
   }
 
   val isInRoom = listenTogetherManager.isInRoom
@@ -369,14 +401,6 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
               listenTogetherManager.connect()
               listenTogetherManager.createRoom(finalUsername)
 
-              // Simulate a second click in the background to handle dropped first messages
-              coroutineScope.launch {
-                kotlinx.coroutines.delay(600)
-                if (isCreatingRoom) {
-                  listenTogetherManager.connect()
-                  listenTogetherManager.createRoom(finalUsername)
-                }
-              }
             } else {
               Toast.makeText(context, R.string.error_username_empty, Toast.LENGTH_SHORT).show()
             }
@@ -401,14 +425,6 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
               listenTogetherManager.connect()
               listenTogetherManager.joinRoom(finalRoomCode, finalUsername)
 
-              // Simulate a second click in the background to handle dropped first messages
-              coroutineScope.launch {
-                kotlinx.coroutines.delay(600)
-                if (isJoiningRoom) {
-                  listenTogetherManager.connect()
-                  listenTogetherManager.joinRoom(finalRoomCode, finalUsername)
-                }
-              }
             } else {
               Toast.makeText(context, R.string.error_username_empty, Toast.LENGTH_SHORT).show()
             }
