@@ -3,6 +3,11 @@ package echo.music.iad1tya.social
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.WindowManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -56,17 +61,32 @@ fun MeloUsSocialEntry(onJoinInvitation: (String) -> Unit) {
   val uid = auth?.currentUser?.uid ?: return
   if (db == null) return
   var open by remember(uid) { mutableStateOf(false) }
+  val context = LocalContext.current
+  val themePrefs = remember(context) { context.getSharedPreferences("melous_chat_theme", Context.MODE_PRIVATE) }
+  val themeNames = listOf("Royal Black & Red", "Midnight Blue", "AMOLED", "Purple")
+  val accents = listOf(Color(0xFFE43A50), Color(0xFF83AEFF), Color(0xFFE6E6E6), Color(0xFFC09AFF))
+  var selectedTheme by remember(uid) { mutableIntStateOf(themePrefs.getInt(uid, 0).coerceIn(0, 3)) }
   OutlinedButton(onClick = { open = true },
     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
     Text("♥   MeloUs Social · Friends & messages")
   }
   if (open) {
-    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(
+      usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+      val view = LocalView.current
+      SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+      }
       MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFFE43A50), background = Color(0xFF080808),
-        surface = Color(0xFF151515), onSurface = Color(0xFFE8E8E8))) {
+        primary = accents[selectedTheme], background = if (selectedTheme == 2) Color.Black else Color(0xFF080808),
+        surface = if (selectedTheme == 2) Color.Black else Color(0xFF151515), onSurface = Color(0xFFE8E8E8))) {
         Surface(Modifier.fillMaxSize()) {
-          SocialHub(db, uid, onClose = { open = false }, onSignOut = { open = false; auth.signOut() }, onJoinInvitation = { code -> open = false; onJoinInvitation(code) })
+          SocialHub(db, uid, onClose = { open = false }, onSignOut = { open = false; auth.signOut() },
+            onJoinInvitation = { code -> open = false; onJoinInvitation(code) },
+            themeName = themeNames[selectedTheme], onNextTheme = {
+              selectedTheme = (selectedTheme + 1) % themeNames.size
+              themePrefs.edit().putInt(uid, selectedTheme).apply()
+            })
         }
       }
     }
@@ -74,7 +94,7 @@ fun MeloUsSocialEntry(onJoinInvitation: (String) -> Unit) {
 }
 
 @Composable
-private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, onSignOut: () -> Unit, onJoinInvitation: (String) -> Unit) {
+private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, onSignOut: () -> Unit, onJoinInvitation: (String) -> Unit, themeName: String, onNextTheme: () -> Unit) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   var own by remember { mutableStateOf<SocialProfile?>(null) }
@@ -195,7 +215,7 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
   if (chat != null) {
     val peer = chat ?: return
     val canSend = friends.any { it.accepted && it.peer(uid) == peer } && peer !in blocks
-    PrivateChat(db, uid, peer, label(peer), activeRoom, canSend, onBack = { chat = null }, onJoinInvitation = onJoinInvitation)
+    PrivateChat(db, uid, peer, label(peer), activeRoom, canSend, onBack = { chat = null }, onJoinInvitation = onJoinInvitation, themeName = themeName, onNextTheme = onNextTheme)
     return
   }
 
@@ -241,6 +261,29 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
                   Button(enabled = !busy, onClick = { act("Request accepted") { db.collection("friendships").document(f.id).update("status", "accepted").await() } }) { Text("Accept") }
                 }
                 TextButton(enabled = !busy, onClick = { act(if (f.accepted) "Friend removed" else "Request removed") { db.collection("friendships").document(f.id).delete().await() } }) { Text(if (f.accepted) "Remove" else "Cancel") }
+              }
+              if (f.accepted) {
+                OutlinedButton(enabled = !busy && manager != null && own != null, onClick = {
+                  act("Listening invitation sent") {
+                    val listening = checkNotNull(manager)
+                    val profile = checkNotNull(own)
+                    val code = listening.roomState.value?.roomCode ?: run {
+                      listening.createRoom(profile.username)
+                      withTimeout(15000L) { listening.roomState.first { it?.roomCode?.length == 8 }?.roomCode ?: error("Missing room") }
+                    }
+                    val members = listOf(uid, peer).sorted()
+                    val thread = db.collection("threads").document(members.joinToString("_"))
+                    try { check(thread.get().await().exists()) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) {
+                      try { thread.set(mapOf("members" to members, "createdAt" to FieldValue.serverTimestamp())).await() }
+                      catch (e: CancellationException) { throw e }
+                      catch (_: Exception) { check(thread.get().await().exists()) }
+                    }
+                    thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
+                      "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await()
+                  }
+                }) { Text("Listen Together") }
               }
               Row {
                 TextButton(enabled = !busy, onClick = { confirmBlock = peer }) { Text("Block") }
@@ -433,7 +476,7 @@ private fun DocumentSnapshot.chatMessage(): ChatMessage? {
 }
 
 @Composable
-private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, activeRoom: String?, canSend: Boolean, onBack: () -> Unit, onJoinInvitation: (String) -> Unit) {
+private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, activeRoom: String?, canSend: Boolean, onBack: () -> Unit, onJoinInvitation: (String) -> Unit, themeName: String, onNextTheme: () -> Unit) {
   val scope = rememberCoroutineScope()
   val members = remember(uid, peer) { listOf(uid, peer).sorted() }
   val thread = remember(db, members) { db.collection("threads").document(members.joinToString("_")) }
@@ -486,8 +529,10 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
   Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       TextButton(onClick = onBack) { Text("Back") }
-      Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+      Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
+      TextButton(onClick = onNextTheme) { Text("Theme") }
     }
+    Text(themeName, style = MaterialTheme.typography.labelSmall)
     Text(if (canSend) "Private conversation" else "Saved conversation · read only", style = MaterialTheme.typography.bodySmall)
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (!ready && error != null) TextButton(onClick = { retry++ }) { Text("Retry") }
@@ -496,10 +541,12 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
       items(messages, key = { it.id }) { msg ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.sender == uid) Arrangement.End else Arrangement.Start) {
-          Surface(color = if (msg.sender == uid) Color(0xFF7B1E32) else Color(0xFF242424),
+          Surface(color = if (msg.sender == uid) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0xFF242424),
             shape = MaterialTheme.shapes.large, modifier = Modifier.widthIn(max = 280.dp)) {
             Column(Modifier.padding(12.dp)) {
               SelectionContainer { Text(msg.text, color = Color.White) }
+              if (msg.time > 0L) Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(msg.time)),
+                color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
               msg.roomCode?.takeIf { it.matches(Regex("^[A-Z0-9]{8}$")) && msg.sender != uid }?.let { code ->
                 TextButton(onClick = { inviteToJoin = code }) { Text("Open listening room") }
               }
@@ -538,7 +585,8 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
       OutlinedTextField(draft, { draft = it.take(4000) }, enabled = canSend, placeholder = { Text(if (canSend) "Message…" else "Conversation read only") },
-        modifier = Modifier.weight(1f), maxLines = 4)
+        modifier = Modifier.weight(1f), singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done))
       TextButton(enabled = canSend && ready && !sending && draft.isNotBlank(), onClick = {
         val text = draft.trim()
         sending = true; error = null
