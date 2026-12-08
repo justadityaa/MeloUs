@@ -178,7 +178,7 @@ constructor(
               client.sendPlaybackAction(PlaybackActions.PLAY, position = position)
             }
             lastSyncedIsPlaying = true
-          } else if (!playWhenReady && (lastSyncedIsPlaying == true)) {
+          } else if (!playWhenReady) {
             Timber.tag(TAG).d("Host sending PAUSE at position $position")
             sendPlaybackActionWithSync {
               client.sendPlaybackAction(PlaybackActions.PAUSE, position = position)
@@ -475,6 +475,9 @@ constructor(
           position = event.state.position,
           queue = event.state.queue,
         )
+        lastSyncedTrackId = event.state.currentTrack?.id
+        lastSyncedIsPlaying = event.state.isPlaying
+        refreshSyncCapabilities()
         applyHostVolumeIfNeeded(event.state.volume)
         updateGuestMuteState()
       }

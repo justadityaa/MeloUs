@@ -52,7 +52,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -389,17 +388,6 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
             }
           },
           onFieldFocused = { coroutineScope.launch { bringIntoViewRequester.bringIntoView() } },
-        )
-      }
-    }
-
-    if (isInRoom && isHost) {
-      item {
-        ParticipantControlCard(
-          allowParticipantControl = roomState?.allowParticipantControl == true,
-          onAllowParticipantControlChange = { enabled ->
-            listenTogetherManager.updateRoomSettings(enabled)
-          },
         )
       }
     }
@@ -1277,32 +1265,6 @@ private fun SettingsLinkCard(onClick: () -> Unit) {
           title = { Text(stringResource(R.string.settings)) },
           description = { Text(stringResource(R.string.listen_together_settings_desc)) },
           onClick = onClick,
-        ),
-      ),
-  )
-}
-
-@Composable
-private fun ParticipantControlCard(
-  allowParticipantControl: Boolean,
-  onAllowParticipantControlChange: (Boolean) -> Unit,
-) {
-  Material3SettingsGroup(
-    items =
-      listOf(
-        Material3SettingsItem(
-          icon = painterResource(R.drawable.music_note),
-          title = { Text(stringResource(R.string.listen_together_allow_participant_control)) },
-          description = {
-            Text(stringResource(R.string.listen_together_allow_participant_control_desc))
-          },
-          trailingContent = {
-            Switch(
-              checked = allowParticipantControl,
-              onCheckedChange = onAllowParticipantControlChange,
-            )
-          },
-          onClick = { onAllowParticipantControlChange(!allowParticipantControl) },
         ),
       ),
   )

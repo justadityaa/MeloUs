@@ -830,6 +830,7 @@ class ListenTogetherClient @Inject constructor(private val context: Context) {
               volume = 1f,
             )
 
+          updateRoomSettings(true)
           savePersistedSession()
 
           acquireWakeLock()
@@ -967,6 +968,7 @@ class ListenTogetherClient @Inject constructor(private val context: Context) {
 
             _role.value = RoomRole.GUEST
           }
+          if (_role.value == RoomRole.HOST) updateRoomSettings(true)
           log(LogLevel.INFO, "Host changed", "New host: ${payload.newHostName}")
           scope.launch {
             _events.emit(ListenTogetherEvent.HostChanged(payload.newHostId, payload.newHostName))
@@ -1195,6 +1197,7 @@ class ListenTogetherClient @Inject constructor(private val context: Context) {
           _role.value = if (payload.isHost) RoomRole.HOST else RoomRole.GUEST
           _roomState.value = payload.state
 
+          if (payload.isHost) updateRoomSettings(true)
           wasHost = payload.isHost
           sessionStartTime = System.currentTimeMillis()
           savePersistedSession()
