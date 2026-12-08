@@ -842,6 +842,11 @@ fun HomeScreen(
           item(key = "melous_love_letter") {
             MeloUsLoveLetter()
           }
+          if (echo.music.iad1tya.BuildConfig.MELOUS_SOCIAL_BETA) {
+            item(key = "melous_social_hub") {
+              echo.music.iad1tya.social.MeloUsSocialEntry()
+            }
+          }
         }
 
         item(key = "home_chips") {

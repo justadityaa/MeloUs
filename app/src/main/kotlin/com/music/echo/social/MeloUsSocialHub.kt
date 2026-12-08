@@ -1,0 +1,348 @@
+package echo.music.iad1tya.social
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.util.Locale
+
+private data class SocialProfile(val uid: String, val name: String, val username: String, val bio: String)
+private fun DocumentSnapshot.profile() = if (exists()) SocialProfile(id,
+  getString("displayName").orEmpty(), getString("username").orEmpty(), getString("bio").orEmpty()) else null
+private data class Friendship(val id: String, val sender: String, val recipient: String, val accepted: Boolean) {
+  fun peer(uid: String) = if (sender == uid) recipient else sender
+}
+private fun DocumentSnapshot.friendship(): Friendship? {
+  val sender = getString("sender") ?: return null
+  val recipient = getString("recipient") ?: return null
+  return Friendship(id, sender, recipient, getString("status") == "accepted")
+}
+
+@Composable
+fun MeloUsSocialEntry() {
+  val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
+  val db = remember { runCatching { FirebaseFirestore.getInstance() }.getOrNull() }
+  val uid = auth?.currentUser?.uid ?: return
+  if (db == null) return
+  var open by remember(uid) { mutableStateOf(false) }
+  OutlinedButton(onClick = { open = true },
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Text("♥   MeloUs Social · Friends & messages")
+  }
+  if (open) {
+    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      MaterialTheme(colorScheme = darkColorScheme(
+        primary = Color(0xFFE43A50), background = Color(0xFF080808),
+        surface = Color(0xFF151515), onSurface = Color(0xFFE8E8E8))) {
+        Surface(Modifier.fillMaxSize()) {
+          SocialHub(db, uid, onClose = { open = false }, onSignOut = { open = false; auth.signOut() })
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, onSignOut: () -> Unit) {
+  val scope = rememberCoroutineScope()
+  val context = LocalContext.current
+  var own by remember { mutableStateOf<SocialProfile?>(null) }
+  var outgoing by remember { mutableStateOf<List<Friendship>>(emptyList()) }
+  var incoming by remember { mutableStateOf<List<Friendship>>(emptyList()) }
+  var blocks by remember { mutableStateOf<Set<String>>(emptySet()) }
+  var nicknames by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
+  var profiles by remember { mutableStateOf<Map<String,SocialProfile>>(emptyMap()) }
+  var error by remember { mutableStateOf<String?>(null) }
+  var notice by remember { mutableStateOf<String?>(null) }
+  var busy by remember { mutableStateOf(false) }
+  var query by remember { mutableStateOf("") }
+  var lookup by remember { mutableStateOf<SocialProfile?>(null) }
+  var tab by remember { mutableIntStateOf(0) }
+  var chat by remember { mutableStateOf<String?>(null) }
+  var nicknamePeer by remember { mutableStateOf<String?>(null) }
+  var confirmBlock by remember { mutableStateOf<String?>(null) }
+  var confirmSignOut by remember { mutableStateOf(false) }
+  val privateUser = db.collection("privateUsers").document(uid)
+  val friends = (outgoing + incoming).distinctBy { it.id }
+  fun act(success: String, action: suspend () -> Unit) {
+    if (busy) return
+    busy = true; error = null; notice = null
+    scope.launch {
+      try { action(); notice = success }
+      catch (e: CancellationException) { throw e }
+      catch (_: Exception) { error = "Action could not complete. Check your connection or friendship status and retry." }
+      finally { busy = false }
+    }
+  }
+  DisposableEffect(db, uid) {
+    val a = db.collection("profiles").document(uid).addSnapshotListener { s, e ->
+      if (e != null) error = "Unable to load your profile." else own = s?.profile()
+    }
+    val b = db.collection("friendships").whereEqualTo("sender", uid).addSnapshotListener { s,e ->
+      if (e != null) error = "Unable to load sent requests." else outgoing = s?.documents.orEmpty().mapNotNull { it.friendship() }
+    }
+    val c = db.collection("friendships").whereEqualTo("recipient", uid).addSnapshotListener { s,e ->
+      if (e != null) error = "Unable to load received requests." else incoming = s?.documents.orEmpty().mapNotNull { it.friendship() }
+    }
+    val d = privateUser.collection("blocks").addSnapshotListener { s,e ->
+      if (e != null) error = "Unable to load blocked accounts." else blocks = s?.documents.orEmpty().map { it.id }.toSet()
+    }
+    val f = privateUser.collection("nicknames").addSnapshotListener { s,e ->
+      if (e != null) error = "Unable to load nicknames." else nicknames = s?.documents.orEmpty().associate { it.id to it.getString("nickname").orEmpty() }
+    }
+    onDispose { a.remove(); b.remove(); c.remove(); d.remove(); f.remove() }
+  }
+  val peerIds = friends.map { it.peer(uid) }.distinct().sorted()
+  LaunchedEffect(peerIds, blocks) {
+    val result = mutableMapOf<String,SocialProfile>()
+    for (id in peerIds.filterNot { it in blocks }) {
+      try { db.collection("profiles").document(id).get().await().profile()?.let { result[id] = it } }
+      catch (e: CancellationException) { throw e }
+      catch (_: Exception) { /* Blocked or unavailable profile: show generic fallback. */ }
+    }
+    profiles = result
+  }
+  fun label(peer: String): String = nicknames[peer]?.takeIf { it.isNotBlank() }
+    ?: profiles[peer]?.name?.takeIf { it.isNotBlank() } ?: "MeloUs user"
+
+  if (chat != null) {
+    val peer = chat ?: return
+    PrivateChat(db, uid, peer, label(peer), onBack = { chat = null })
+    return
+  }
+
+  Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Text("MeloUs Social", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+      TextButton(onClick = onClose) { Text("Close") }
+    }
+    TabRow(selectedTabIndex = tab) {
+      listOf("Friends", "Find", "Profile").forEachIndexed { i, title ->
+        Tab(selected = tab == i, onClick = { tab = i; error = null; notice = null }, text = { Text(title) })
+      }
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp)) }
+    notice?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp)) }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    when (tab) {
+      0 -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val visible = friends.filter { it.peer(uid) !in blocks }
+        item { Text("Your people", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp)) }
+        if (visible.isEmpty()) item { Text("No friends yet. Find someone using their exact username or MeloUs ID.") }
+        items(visible.sortedBy { if (!it.accepted && it.recipient == uid) 0 else if (it.accepted) 1 else 2 }, key = { it.id }) { f ->
+          val peer = f.peer(uid)
+          Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+              Text(label(peer), fontWeight = FontWeight.SemiBold)
+              profiles[peer]?.let { Text("@" + it.username, style = MaterialTheme.typography.bodySmall) }
+              Text(if (f.accepted) "Friends" else if (f.recipient == uid) "Incoming request" else "Request sent")
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (f.accepted) {
+                  Button(enabled = !busy, onClick = { chat = peer }) { Text("Message") }
+                  TextButton(enabled = !busy, onClick = { nicknamePeer = peer }) { Text("Nickname") }
+                } else if (f.recipient == uid) {
+                  Button(enabled = !busy, onClick = { act("Request accepted") { db.collection("friendships").document(f.id).update("status", "accepted").await() } }) { Text("Accept") }
+                }
+                TextButton(enabled = !busy, onClick = { act(if (f.accepted) "Friend removed" else "Request removed") { db.collection("friendships").document(f.id).delete().await() } }) { Text(if (f.accepted) "Remove" else "Cancel") }
+              }
+              TextButton(enabled = !busy, onClick = { confirmBlock = peer }) { Text("Block") }
+            }
+          }
+        }
+        if (blocks.isNotEmpty()) {
+          item { Text("Blocked accounts", style = MaterialTheme.typography.titleMedium) }
+          items(blocks.sorted(), key = { "blocked-" + it }) { peer ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(peer, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+              TextButton(enabled = !busy, onClick = { act("Account unblocked") { privateUser.collection("blocks").document(peer).delete().await() } }) { Text("Unblock") }
+            }
+          }
+        }
+      }
+      1 -> Column(Modifier.weight(1f).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(value = query, onValueChange = { query = it.take(128); lookup = null },
+          label = { Text("Exact @username or MeloUs ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Button(enabled = !busy && query.isNotBlank(), onClick = {
+          val q = query.trim()
+          act("Search finished") {
+            lookup = null
+            val name = q.removePrefix("@").lowercase(Locale.ROOT)
+            var target = if (name.matches(Regex("^[a-z0-9_]{3,24}$"))) db.collection("usernames").document(name).get().await().getString("uid") else null
+            if (target == null && !q.startsWith("@") && q.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) target = q
+            lookup = target?.takeIf { it != uid && it !in blocks }?.let { db.collection("profiles").document(it).get().await().profile() }
+          }
+        }) { Text("Search") }
+        lookup?.let { person ->
+          Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+              Text(person.name, style = MaterialTheme.typography.titleLarge)
+              Text("@" + person.username)
+              Text(person.bio)
+              val existing = friends.firstOrNull { it.peer(uid) == person.uid }
+              if (existing != null) Text(if (existing.accepted) "Already friends" else "Request pending")
+              else Button(enabled = !busy, onClick = {
+                act("Friend request sent") {
+                  db.collection("friendships").document(uid + "_" + person.uid).set(mapOf(
+                    "sender" to uid, "recipient" to person.uid, "status" to "pending",
+                    "createdAt" to FieldValue.serverTimestamp())).await()
+                }
+              }) { Text("Send friend request") }
+            }
+          }
+        }
+        if (lookup == null && notice == "Search finished") Text("No matching available account.")
+      }
+      else -> {
+        var name by remember(own?.name) { mutableStateOf(own?.name.orEmpty()) }
+        var bio by remember(own?.bio) { mutableStateOf(own?.bio.orEmpty()) }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          item {
+            Text("Your permanent MeloUs ID", modifier = Modifier.padding(top = 12.dp))
+            SelectionContainer { Text(uid, fontWeight = FontWeight.Bold) }
+            TextButton(onClick = {
+              (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("MeloUs ID", uid))
+              notice = "ID copied"
+            }) { Text("Copy ID") }
+            own?.let { Text("@" + it.username) }
+          }
+          item { OutlinedTextField(name, { name = it.take(60) }, label = { Text("Display name") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+          item { OutlinedTextField(bio, { bio = it.take(200) }, label = { Text("Bio") }, modifier = Modifier.fillMaxWidth()) }
+          item {
+            Button(enabled = own != null && name.isNotBlank() && !busy, onClick = {
+              act("Profile updated") { db.collection("profiles").document(uid).update(mapOf("displayName" to name.trim(), "bio" to bio)).await() }
+            }) { Text("Save profile") }
+            TextButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
+          }
+        }
+      }
+    }
+  }
+  nicknamePeer?.let { peer ->
+    var value by remember(peer) { mutableStateOf(nicknames[peer].orEmpty()) }
+    AlertDialog(onDismissRequest = { nicknamePeer = null }, title = { Text("Private nickname") },
+      text = { OutlinedTextField(value, { value = it.take(60) }, label = { Text("Only you can see this") }) },
+      confirmButton = { TextButton(onClick = {
+        nicknamePeer = null
+        act("Nickname saved") {
+          val doc = privateUser.collection("nicknames").document(peer)
+          if (value.isBlank()) doc.delete().await() else doc.set(mapOf("nickname" to value.trim())).await()
+        }
+      }) { Text("Save") } },
+      dismissButton = { TextButton(onClick = { nicknamePeer = null }) { Text("Cancel") } })
+  }
+  confirmBlock?.let { peer ->
+    AlertDialog(onDismissRequest = { confirmBlock = null }, title = { Text("Block this account?") },
+      text = { Text("New messages and friend requests will be blocked. Existing chat history is retained.") },
+      confirmButton = { TextButton(onClick = {
+        confirmBlock = null
+        act("Account blocked") { privateUser.collection("blocks").document(peer).set(mapOf("createdAt" to FieldValue.serverTimestamp())).await() }
+      }) { Text("Block") } }, dismissButton = { TextButton(onClick = { confirmBlock = null }) { Text("Cancel") } })
+  }
+  if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false }, title = { Text("Sign out of MeloUs?") },
+    text = { Text("Your account and private messages are kept online.") },
+    confirmButton = { TextButton(onClick = onSignOut) { Text("Sign out") } },
+    dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
+}
+
+private data class ChatMessage(val id: String, val sender: String, val text: String)
+
+@Composable
+private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, onBack: () -> Unit) {
+  val scope = rememberCoroutineScope()
+  val members = remember(uid, peer) { listOf(uid, peer).sorted() }
+  val thread = remember(db, members) { db.collection("threads").document(members.joinToString("_")) }
+  var ready by remember(thread) { mutableStateOf(false) }
+  var retry by remember { mutableIntStateOf(0) }
+  var error by remember { mutableStateOf<String?>(null) }
+  var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+  var draft by remember { mutableStateOf("") }
+  var sending by remember { mutableStateOf(false) }
+  val listState = rememberLazyListState()
+  LaunchedEffect(thread, retry) {
+    ready = false; error = null
+    try {
+      // Rules intentionally deny reading nonexistent threads. Try an authorized create, then read.
+      try { thread.get().await().takeIf { it.exists() } ?: throw IllegalStateException("Missing thread") }
+      catch (e: CancellationException) { throw e }
+      catch (_: Exception) {
+        try { thread.set(mapOf("members" to members, "createdAt" to FieldValue.serverTimestamp())).await() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { check(thread.get().await().exists()) }
+      }
+      ready = true
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { error = "Conversation unavailable. Check friendship and internet connection." }
+  }
+  DisposableEffect(thread, ready) {
+    val reg = if (ready) thread.collection("messages").orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
+      .addSnapshotListener { snapshot, e ->
+        if (e != null) error = "Could not load messages."
+        else messages = snapshot?.documents.orEmpty().mapNotNull { d ->
+          val sender = d.getString("sender") ?: return@mapNotNull null
+          ChatMessage(d.id, sender, d.getString("text").orEmpty())
+        }
+      } else null
+    onDispose { reg?.remove() }
+  }
+  LaunchedEffect(messages.firstOrNull()?.id) { if (messages.isNotEmpty()) listState.scrollToItem(0) }
+  Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      TextButton(onClick = onBack) { Text("Back") }
+      Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+    }
+    Text("Private conversation · latest 100 messages", style = MaterialTheme.typography.bodySmall)
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (!ready && error != null) TextButton(onClick = { retry++ }) { Text("Retry") }
+    if (!ready && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, reverseLayout = true,
+      verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      items(messages, key = { it.id }) { msg ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.sender == uid) Arrangement.End else Arrangement.Start) {
+          Surface(color = if (msg.sender == uid) Color(0xFF7B1E32) else Color(0xFF242424),
+            shape = MaterialTheme.shapes.large, modifier = Modifier.widthIn(max = 280.dp)) {
+            SelectionContainer { Text(msg.text, Modifier.padding(12.dp), color = Color.White) }
+          }
+        }
+      }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      OutlinedTextField(draft, { draft = it.take(4000) }, placeholder = { Text("Message…") },
+        modifier = Modifier.weight(1f), maxLines = 4)
+      TextButton(enabled = ready && !sending && draft.isNotBlank(), onClick = {
+        val text = draft.trim()
+        sending = true; error = null
+        scope.launch {
+          try {
+            thread.collection("messages").add(mapOf("sender" to uid, "text" to text, "createdAt" to FieldValue.serverTimestamp())).await()
+            if (draft.trim() == text) draft = ""
+          } catch (e: CancellationException) { throw e }
+          catch (_: Exception) { error = "Message not sent. Your draft is retained." }
+          finally { sending = false }
+        }
+      }) { Text(if (sending) "Sending" else "Send") }
+    }
+  }
+}
