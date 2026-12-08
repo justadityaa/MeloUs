@@ -1,0 +1,21 @@
+name: MeloUs Relay Integration
+on:
+  push:
+    branches: ["diagnostics/relay-two-way"]
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install protocol test dependencies
+        run: |
+          python -m pip install websockets==15.0.1 grpcio-tools==1.71.0
+          python -m grpc_tools.protoc -Iapp/src/main/proto --python_out=tools app/src/main/proto/listentogether.proto
+      - name: Verify host and guest relay delivery
+        run: python -u tools/relay_smoke_test.py
