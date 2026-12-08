@@ -54,24 +54,64 @@ private fun DocumentSnapshot.friendship(): Friendship? {
   return Friendship(id, sender, recipient, getString("status") == "accepted")
 }
 
+internal object MeloUsChatRoute {
+  const val EXTRA_ACCOUNT = "melous_notification_account"
+  const val EXTRA_THREAD = "melous_notification_thread"
+  data class Request(val account: String, val thread: String?)
+  var request by mutableStateOf<Request?>(null)
+    private set
+  fun open(account: String, thread: String? = null) { request = Request(account, thread) }
+  fun close() { request = null }
+  fun fromIntent(intent: android.content.Intent?) {
+    val account = intent?.getStringExtra(EXTRA_ACCOUNT) ?: return
+    val thread = intent.getStringExtra(EXTRA_THREAD) ?: return
+    intent.removeExtra(EXTRA_ACCOUNT)
+    intent.removeExtra(EXTRA_THREAD)
+    if (account.length in 1..128 && thread.length in 1..257 && '/' !in thread) open(account, thread)
+  }
+}
 @Composable
-fun MeloUsSocialEntry(onJoinInvitation: (String) -> Unit) {
+fun MeloUsSocialEntry() {
+  val uid = remember { runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull() } ?: return
+  OutlinedButton(onClick = { MeloUsChatRoute.open(uid) },
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Text("♥   MeloUs Social · Friends & messages")
+  }
+}
+@Composable
+fun MeloUsSocialDialogHost(onJoinInvitation: (String) -> Unit) {
+  if (!echo.music.iad1tya.BuildConfig.MELOUS_SOCIAL_BETA) return
   val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
   val db = remember { runCatching { FirebaseFirestore.getInstance() }.getOrNull() }
   val uid = auth?.currentUser?.uid ?: return
   if (db == null) return
-  var open by remember(uid) { mutableStateOf(false) }
+  val request = MeloUsChatRoute.request
+  val open = request?.account == uid
+  var initialPeer by remember(request) { mutableStateOf<String?>(null) }
+  var loading by remember(request) { mutableStateOf(request?.thread != null) }
+  LaunchedEffect(request, uid) {
+    if (request == null || request.account != uid) {
+      if (request != null) MeloUsChatRoute.close()
+      return@LaunchedEffect
+    }
+    val threadId = request.thread
+    if (threadId != null) {
+      try {
+        val doc = db.collection("threads").document(threadId).get().await()
+        val members = (doc.get("members") as? List<*>)?.filterIsInstance<String>().orEmpty()
+        if (members.size == 2 && uid in members) initialPeer = members.firstOrNull { it != uid }
+      } catch (e: CancellationException) { throw e }
+      catch (_: Exception) { /* Fall back to the social hub. */ }
+      finally { loading = false }
+    }
+  }
   val context = LocalContext.current
   val themePrefs = remember(context) { context.getSharedPreferences("melous_chat_theme", Context.MODE_PRIVATE) }
   val themeNames = listOf("Royal Black & Red", "Midnight Blue", "AMOLED", "Purple")
   val accents = listOf(Color(0xFFE43A50), Color(0xFF83AEFF), Color(0xFFE6E6E6), Color(0xFFC09AFF))
   var selectedTheme by remember(uid) { mutableIntStateOf(themePrefs.getInt(uid, 0).coerceIn(0, 3)) }
-  OutlinedButton(onClick = { open = true },
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-    Text("♥   MeloUs Social · Friends & messages")
-  }
   if (open) {
-    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(
+    Dialog(onDismissRequest = { MeloUsChatRoute.close() }, properties = DialogProperties(
       usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
       val view = LocalView.current
       SideEffect {
@@ -81,12 +121,17 @@ fun MeloUsSocialEntry(onJoinInvitation: (String) -> Unit) {
         primary = accents[selectedTheme], background = if (selectedTheme == 2) Color.Black else Color(0xFF080808),
         surface = if (selectedTheme == 2) Color.Black else Color(0xFF151515), onSurface = Color(0xFFE8E8E8))) {
         Surface(Modifier.fillMaxSize()) {
-          SocialHub(db, uid, onClose = { open = false }, onSignOut = { open = false; auth.signOut() },
-            onJoinInvitation = { code -> open = false; onJoinInvitation(code) },
-            themeName = themeNames[selectedTheme], onNextTheme = {
-              selectedTheme = (selectedTheme + 1) % themeNames.size
-              themePrefs.edit().putInt(uid, selectedTheme).apply()
-            })
+          if (loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+          } else key(request) {
+            SocialHub(db, uid, onClose = { MeloUsChatRoute.close() },
+              onSignOut = { MeloUsChatRoute.close(); auth.signOut() },
+              onJoinInvitation = { code -> MeloUsChatRoute.close(); onJoinInvitation(code) },
+              initialPeer = initialPeer, themeName = themeNames[selectedTheme], onNextTheme = {
+                selectedTheme = (selectedTheme + 1) % themeNames.size
+                themePrefs.edit().putInt(uid, selectedTheme).apply()
+              })
+          }
         }
       }
     }
@@ -94,7 +139,7 @@ fun MeloUsSocialEntry(onJoinInvitation: (String) -> Unit) {
 }
 
 @Composable
-private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, onSignOut: () -> Unit, onJoinInvitation: (String) -> Unit, themeName: String, onNextTheme: () -> Unit) {
+private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, onSignOut: () -> Unit, onJoinInvitation: (String) -> Unit, initialPeer: String?, themeName: String, onNextTheme: () -> Unit) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   var own by remember { mutableStateOf<SocialProfile?>(null) }
@@ -109,7 +154,7 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
   var query by remember { mutableStateOf("") }
   var lookup by remember { mutableStateOf<SocialProfile?>(null) }
   var tab by remember { mutableIntStateOf(0) }
-  var chat by remember { mutableStateOf<String?>(null) }
+  var chat by remember(initialPeer) { mutableStateOf(initialPeer) }
   var nicknamePeer by remember { mutableStateOf<String?>(null) }
   var confirmBlock by remember { mutableStateOf<String?>(null) }
   var confirmSignOut by remember { mutableStateOf(false) }

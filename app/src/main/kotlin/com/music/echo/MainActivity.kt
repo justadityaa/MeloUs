@@ -364,6 +364,7 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    echo.music.iad1tya.social.MeloUsChatRoute.fromIntent(intent)
     if (::navController.isInitialized) {
       handleDeepLinkIntent(intent, navController)
       handleRecognitionIntent(intent, navController)
@@ -396,6 +397,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     installSplashScreen()
     super.onCreate(savedInstanceState)
+    echo.music.iad1tya.social.MeloUsChatRoute.fromIntent(intent)
 
     try {
       startService(Intent(this, echo.music.iad1tya.playback.MusicService::class.java))
@@ -1329,6 +1331,10 @@ class MainActivity : ComponentActivity() {
           LocalListenTogetherManager provides listenTogetherManager,
           LocalExpandPlayer provides expandPlayer,
         ) {
+          echo.music.iad1tya.social.MeloUsSocialDialogHost { code ->
+            navController.navigate("listen_together_from_topbar") { launchSingleTop = true }
+            navController.currentBackStackEntry?.savedStateHandle?.set("melous_invited_room", code)
+          }
           Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {

@@ -844,10 +844,7 @@ fun HomeScreen(
           }
           if (echo.music.iad1tya.BuildConfig.MELOUS_SOCIAL_BETA) {
             item(key = "melous_social_hub") {
-              echo.music.iad1tya.social.MeloUsSocialEntry { code ->
-                navController.navigate("listen_together_from_topbar") { launchSingleTop = true }
-                navController.currentBackStackEntry?.savedStateHandle?.set("melous_invited_room", code)
-              }
+              echo.music.iad1tya.social.MeloUsSocialEntry()
             }
           }
         }

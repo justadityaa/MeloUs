@@ -210,6 +210,8 @@ private fun MeloUsIncomingNotifications(db: FirebaseFirestore, uid: String) {
           android.content.pm.PackageManager.PERMISSION_GRANTED) return
       val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
       launch.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      launch.putExtra(MeloUsChatRoute.EXTRA_ACCOUNT, uid)
+      launch.putExtra(MeloUsChatRoute.EXTRA_THREAD, threadId)
       val intent = android.app.PendingIntent.getActivity(context, threadId.hashCode(), launch,
         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
       val notification = androidx.core.app.NotificationCompat.Builder(context, channel)
@@ -256,7 +258,9 @@ private fun MeloUsIncomingNotifications(db: FirebaseFirestore, uid: String) {
       disposed = true
       threads.remove()
       listeners.values.forEach { it.remove() }
-      seen.keys.forEach { manager.cancel("melous-social-" + uid, it.hashCode()) }
+      if (FirebaseAuth.getInstance().currentUser?.uid != uid) {
+        seen.keys.forEach { manager.cancel("melous-social-" + uid, it.hashCode()) }
+      }
     }
   }
 }
