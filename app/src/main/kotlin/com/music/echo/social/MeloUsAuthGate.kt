@@ -75,7 +75,10 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
   }
   if (ready && uid != null && profileReady == true) {
     MeloUsPresence(uid)
-    if (db != null) MeloUsIncomingNotifications(db, uid)
+    if (db != null) {
+      LaunchedEffect(uid) { MeloUsPush.register(context, uid) }
+      MeloUsIncomingNotifications(db, uid)
+    }
     content()
     return
   }
@@ -137,7 +140,7 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
         } else if (profileError) {
           Text("Could not load your profile. Check your connection.")
           Button(onClick = { retry++ }) { Text("Retry") }
-          TextButton(onClick = { auth.signOut() }) { Text("Sign out") }
+          TextButton(onClick = { MeloUsPush.signOut(context, auth) }) { Text("Sign out") }
         } else {
           var name by remember(uid) { mutableStateOf(user?.displayName.orEmpty().take(60)) }
           var username by remember(uid) { mutableStateOf("") }
@@ -175,7 +178,7 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
             },
           ) { Text(if (busy) "Saving..." else "Create profile") }
           message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-          TextButton(onClick = { auth.signOut() }, enabled = !busy) { Text("Sign out") }
+          TextButton(onClick = { MeloUsPush.signOut(context, auth) }, enabled = !busy) { Text("Sign out") }
         }
       }
     }
@@ -203,29 +206,6 @@ private fun MeloUsIncomingNotifications(db: FirebaseFirestore, uid: String) {
     val listeners = mutableMapOf<String, com.google.firebase.firestore.ListenerRegistration>()
     val seen = mutableMapOf<String, MutableSet<String>>()
     var disposed = false
-    fun notifyMessage(threadId: String, invitation: Boolean) {
-      if (disposed || FirebaseAuth.getInstance().currentUser?.uid != uid) return
-      if (android.os.Build.VERSION.SDK_INT >= 33 &&
-        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
-          android.content.pm.PackageManager.PERMISSION_GRANTED) return
-      val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
-      launch.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      launch.putExtra(MeloUsChatRoute.EXTRA_ACCOUNT, uid)
-      launch.putExtra(MeloUsChatRoute.EXTRA_THREAD, threadId)
-      val intent = android.app.PendingIntent.getActivity(context, threadId.hashCode(), launch,
-        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-      val notification = androidx.core.app.NotificationCompat.Builder(context, channel)
-        .setSmallIcon(echo.music.iad1tya.R.drawable.notification)
-        .setContentTitle(if (invitation) "MeloUs listening invitation" else "New MeloUs message")
-        .setContentText(if (invitation) "Open MeloUs to view your invitation." else "Open MeloUs to read your private message.")
-        .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
-        .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
-        .setContentIntent(intent)
-        .setAutoCancel(true)
-        .build()
-      try { manager.notify("melous-social-" + uid, threadId.hashCode(), notification) }
-      catch (_: SecurityException) { /* Permission may have changed. */ }
-    }
     val threads = db.collection("threads").whereArrayContains("members", uid)
       .addSnapshotListener { snapshot, error ->
         if (disposed || error != null || snapshot == null) return@addSnapshotListener
@@ -240,17 +220,13 @@ private fun MeloUsIncomingNotifications(db: FirebaseFirestore, uid: String) {
             .limit(50)
             .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) messageListener@{ messages, failure ->
               if (disposed || failure != null || messages == null || messages.metadata.isFromCache) return@messageListener
-              var incoming = false
-              var invitation = false
               messages.documents.asReversed().forEach { message ->
                 if (message.metadata.hasPendingWrites()) return@forEach
                 val createdAt = message.getTimestamp("createdAt")?.toDate()?.time ?: return@forEach
                 if (known.add(message.id) && createdAt >= startedAt && message.getString("sender") != uid) {
-                  incoming = true
-                  invitation = invitation || message.getString("roomCode") != null
+                  MeloUsPush.post(context, uid, doc.id, message.id, message.getString("roomCode") != null)
                 }
               }
-              if (incoming) notifyMessage(doc.id, invitation)
             }
         }
       }

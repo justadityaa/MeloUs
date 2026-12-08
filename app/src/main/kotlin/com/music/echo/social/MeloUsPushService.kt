@@ -1,0 +1,127 @@
+package echo.music.iad1tya.social
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import echo.music.iad1tya.BuildConfig
+import echo.music.iad1tya.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+internal object MeloUsPush {
+  private const val CHANNEL = "melous_private_messages_v1"
+  private const val PREFS = "melous_push_installation"
+  @Synchronized private fun deviceId(context: Context): String {
+    val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    return p.getString("device", null) ?: UUID.randomUUID().toString().also {
+      p.edit().putString("device", it).apply()
+    }
+  }
+
+  suspend fun register(context: Context, uid: String) {
+    if (!BuildConfig.MELOUS_SOCIAL_BETA) return
+    try {
+      val messaging = FirebaseMessaging.getInstance()
+      messaging.isAutoInitEnabled = true
+      val token = messaging.token.await()
+      if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+        FirebaseFirestore.getInstance().collection("privateUsers").document(uid)
+          .collection("pushDevices").document(deviceId(context))
+          .set(mapOf("token" to token, "updatedAt" to FieldValue.serverTimestamp())).await()
+      }
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { /* Existing local notifications remain available; retry at next launch. */ }
+  }
+
+  fun refresh(context: Context, token: String) {
+    if (!BuildConfig.MELOUS_SOCIAL_BETA) return
+    val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+    FirebaseFirestore.getInstance().collection("privateUsers").document(uid)
+      .collection("pushDevices").document(deviceId(context))
+      .set(mapOf("token" to token, "updatedAt" to FieldValue.serverTimestamp()))
+  }
+
+  fun signOut(context: Context, auth: FirebaseAuth) {
+    val uid = auth.currentUser?.uid
+    // Immediately revoke the local account; data messages for a signed-out account are discarded.
+    if (uid != null) {
+      FirebaseFirestore.getInstance().collection("privateUsers").document(uid)
+        .collection("pushDevices").document(deviceId(context)).delete()
+    }
+    auth.signOut()
+    if (BuildConfig.MELOUS_SOCIAL_BETA) {
+      runCatching {
+        val messaging = FirebaseMessaging.getInstance()
+        messaging.isAutoInitEnabled = false
+        messaging.deleteToken()
+      }
+    }
+  }
+
+  @Synchronized fun post(context: Context, uid: String, threadId: String, messageId: String, invitation: Boolean) {
+    if (!BuildConfig.MELOUS_SOCIAL_BETA || FirebaseAuth.getInstance().currentUser?.uid != uid) return
+    if (threadId.length !in 1..257 || '/' in threadId || messageId.length !in 1..128 || '/' in messageId) return
+    if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
+      Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    if (!manager.areNotificationsEnabled()) return
+    if (Build.VERSION.SDK_INT >= 26) {
+      manager.createNotificationChannel(NotificationChannel(CHANNEL, "MeloUs messages",
+        NotificationManager.IMPORTANCE_HIGH).apply { description = "Private messages and listening invitations" })
+    }
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val key = "seen:" + uid
+    val event = threadId + "/" + messageId
+    val recent = prefs.getString(key, "").orEmpty().split("\n").filter { it.isNotBlank() }
+    if (event in recent) return
+    val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+    launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    launch.putExtra(MeloUsChatRoute.EXTRA_ACCOUNT, uid)
+    launch.putExtra(MeloUsChatRoute.EXTRA_THREAD, threadId)
+    val pending = PendingIntent.getActivity(context, (uid + threadId).hashCode(), launch,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(context, CHANNEL)
+      .setSmallIcon(R.drawable.notification)
+      .setContentTitle(if (invitation) "MeloUs listening invitation" else "New MeloUs message")
+      .setContentText(if (invitation) "Open MeloUs to view your invitation." else "Open MeloUs to read your private message.")
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setContentIntent(pending)
+      .setAutoCancel(true)
+      .build()
+    try {
+      manager.notify("melous-social-" + uid, threadId.hashCode(), notification)
+      prefs.edit().putString(key, (recent + event).takeLast(200).joinToString("\n")).apply()
+    } catch (_: SecurityException) { }
+  }
+}
+
+class MeloUsPushService : FirebaseMessagingService() {
+  override fun onNewToken(token: String) {
+    super.onNewToken(token)
+    runCatching { MeloUsPush.refresh(applicationContext, token) }
+  }
+
+  override fun onMessageReceived(message: RemoteMessage) {
+    val d = message.data
+    if (d["kind"] != "melous_private_message") return
+    val uid = d["account"] ?: return
+    val thread = d["thread"] ?: return
+    val id = d["message"] ?: return
+    MeloUsPush.post(applicationContext, uid, thread, id, d["invitation"] == "true")
+  }
+}

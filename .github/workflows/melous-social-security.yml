@@ -22,3 +22,4 @@ jobs:
           java-version: "21"
       - run: npm install --no-audit --no-fund
       - run: npm run test:rules
+      - run: node --test functions/policy.test.cjs

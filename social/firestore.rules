@@ -96,6 +96,100 @@ service cloud.firestore {
         && request.resource.data.lastActive == request.time;
       allow delete: if me(uid);
     }
+    match /privateUsers/{uid}/pushDevices/{device} {
+      // Registration tokens are private; only the trusted server may fan out.
+      allow get, list, delete: if me(uid);
+      allow create, update: if me(uid) && profileExists(uid)
+        && device.matches('^[a-f0-9-]{36}
+      allow get, list: if me(uid);
+      allow create: if me(uid) && uid != peer && profileExists(peer)
+        && request.resource.data.keys().hasOnly(['category','createdAt'])
+        && request.resource.data.category in ['harassment','spam','impersonation','other']
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+    match /deletionRequests/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if me(uid) && profileExists(uid)
+        && request.resource.data.keys().hasOnly(['status','createdAt'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow delete: if me(uid) && resource.data.status == 'pending';
+      allow update: if false; // Only trusted operator can change review status.
+    }
+    match /friendships/{id} {
+      allow get, list: if participant(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll(['sender','recipient','status','createdAt'])
+        && request.resource.data.keys().hasOnly(['sender','recipient','status','createdAt'])
+        && request.resource.data.sender == request.auth.uid
+        && request.resource.data.recipient is string
+        && request.resource.data.recipient != request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.recipient
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && profileExists(request.auth.uid) && profileExists(request.resource.data.recipient)
+        && activeAccount(request.resource.data.recipient)
+        && !blocked(request.auth.uid,request.resource.data.recipient)
+        && !exists(/databases/$(database)/documents/friendships/$(request.resource.data.recipient + '_' + request.auth.uid));
+      allow update: if signedIn() && resource.data.recipient == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && !blocked(resource.data.sender,resource.data.recipient)
+        && activeAccount(resource.data.sender);
+      allow delete: if participant(resource.data);
+    }
+    function member(d) {
+      return signedIn() && d.members is list && d.members.size() == 2
+        && request.auth.uid in d.members;
+    }
+    function canMessage(d) {
+      return member(d) && accepted(d.members[0],d.members[1])
+        && activeAccount(d.members[0]) && activeAccount(d.members[1])
+        && !blocked(d.members[0],d.members[1]);
+    }
+    match /threads/{thread} {
+      allow get, list: if member(resource.data);
+      allow create: if request.resource.data.keys().hasAll(['members','createdAt'])
+        && request.resource.data.keys().hasOnly(['members','createdAt'])
+        && canMessage(request.resource.data)
+        && request.resource.data.members[0] is string && request.resource.data.members[1] is string
+        && request.resource.data.members[0] != request.resource.data.members[1]
+        && thread == request.resource.data.members[0] + '_' + request.resource.data.members[1]
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+      match /messages/{message} {
+        function parent() {
+          return get(/databases/$(database)/documents/threads/$(thread)).data;
+        }
+        allow get, list: if member(parent());
+        allow create: if canMessage(parent())
+          && request.resource.data.keys().hasAll(['sender','text','createdAt'])
+          && request.resource.data.keys().hasOnly(['sender','text','createdAt','roomCode'])
+          && request.resource.data.sender == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+          && (!('roomCode' in request.resource.data) || (request.resource.data.roomCode is string
+            && request.resource.data.roomCode.matches('^[A-Z0-9]{8}$')
+            && request.resource.data.text == 'Listen together invitation'))
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+        && request.resource.data.keys().hasAll(['token','updatedAt'])
+        && request.resource.data.keys().hasOnly(['token','updatedAt'])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() >= 20 && request.resource.data.token.size() <= 4096
+        && request.resource.data.updatedAt == request.time;
+    }
     match /privateUsers/{uid}/reports/{peer} {
       allow get, list: if me(uid);
       allow create: if me(uid) && uid != peer && profileExists(peer)

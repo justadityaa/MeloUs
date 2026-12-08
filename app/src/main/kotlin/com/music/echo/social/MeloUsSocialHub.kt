@@ -125,7 +125,7 @@ fun MeloUsSocialDialogHost(onJoinInvitation: (String) -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
           } else key(request) {
             SocialHub(db, uid, onClose = { MeloUsChatRoute.close() },
-              onSignOut = { MeloUsChatRoute.close(); auth.signOut() },
+              onSignOut = { MeloUsChatRoute.close(); MeloUsPush.signOut(context, auth) },
               onJoinInvitation = { code -> MeloUsChatRoute.close(); onJoinInvitation(code) },
               initialPeer = initialPeer, themeName = themeNames[selectedTheme], onNextTheme = {
                 selectedTheme = (selectedTheme + 1) % themeNames.size

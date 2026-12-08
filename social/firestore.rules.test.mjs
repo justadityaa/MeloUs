@@ -121,3 +121,22 @@ test('operator-locked account cannot write or send and other participants keep h
   await assertSucceeds(getDoc(msg(b,'before')));
   await assertSucceeds(getDoc(req(a)));
 });
+
+
+test('push tokens are private, constrained and owner-removable', async () => {
+  await assertSucceeds(register('pushowner','push_owner'));
+  await assertSucceeds(register('pushother','push_other'));
+  const a=db('pushowner'), b=db('pushother');
+  const device='12345678-1234-1234-1234-123456789abc';
+  const ref=d=>doc(d,'privateUsers','pushowner','pushDevices',device);
+  const data={token:'registration_token_for_test_only_123',updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(ref(a),data));
+  await assertSucceeds(getDoc(ref(a)));
+  await assertFails(getDoc(ref(b)));
+  await assertFails(getDocs(collection(b,'privateUsers','pushowner','pushDevices')));
+  await assertFails(setDoc(ref(b),data));
+  await assertFails(setDoc(ref(a),{...data,recipient:'pushother'}));
+  await assertFails(setDoc(ref(a),{...data,token:'tiny'}));
+  await assertFails(deleteDoc(ref(b)));
+  await assertSucceeds(deleteDoc(ref(a)));
+});
