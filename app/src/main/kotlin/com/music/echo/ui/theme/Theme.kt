@@ -90,8 +90,29 @@ fun echomusicTheme(
     }
 
   val colorScheme =
-    remember(baseColorScheme, pureBlack, darkTheme, isMonochrome) {
-      if (darkTheme && pureBlack) {
+    remember(baseColorScheme, pureBlack, darkTheme, isMonochrome, themeColor) {
+      if (darkTheme && !isMonochrome && themeColor == DefaultThemeColor) {
+        // Royal Black: preserve light, monochrome and custom accent modes.
+        baseColorScheme.pureBlack(true).copy(
+          primary = Color(0xFFFF5266),
+          onPrimary = Color(0xFF180004),
+          primaryContainer = Color(0xFF750A1B),
+          onPrimaryContainer = Color(0xFFFFE8EA),
+          secondary = Color(0xFFC8C5C5),
+          onSecondary = Color(0xFF181818),
+          secondaryContainer = Color(0xFF292727),
+          onSecondaryContainer = Color(0xFFF1EDED),
+          tertiary = Color(0xFFDBC7A9),
+          onTertiary = Color(0xFF21170B),
+          surfaceTint = Color(0xFFB91C34),
+          onSurface = Color(0xFFF1EEEE),
+          onBackground = Color(0xFFF1EEEE),
+          onSurfaceVariant = Color(0xFFBDB6B6),
+          surfaceVariant = Color(0xFF292525),
+          outline = Color(0xFF807777),
+          outlineVariant = Color(0xFF403A3A),
+        )
+      } else if (darkTheme && pureBlack) {
         baseColorScheme.pureBlack(true)
       } else {
         baseColorScheme
