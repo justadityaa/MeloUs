@@ -85,3 +85,17 @@ test('small profile pictures, opt-in presence, reports and explicit invitations'
   await assertFails(setDoc(invite(a,'blocked'),payload));
   await assertSucceeds(deleteDoc(presence(a)));
 });
+
+test('account deletion requests are private, authentic and cancellable before review',async()=>{
+  await assertSucceeds(register('deleteuser','delete_user'));
+  const a=db('deleteuser'), b=db('outsider');
+  const request=d=>doc(d,'deletionRequests','deleteuser');
+  await assertFails(setDoc(request(b),{status:'pending',createdAt:serverTimestamp()}));
+  await assertFails(setDoc(request(a),{status:'completed',createdAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(request(a),{status:'pending',createdAt:serverTimestamp()}));
+  await assertSucceeds(getDoc(request(a)));
+  await assertFails(getDoc(request(b)));
+  await assertFails(getDocs(collection(a,'deletionRequests')));
+  await assertFails(updateDoc(request(a),{status:'completed'}));
+  await assertSucceeds(deleteDoc(request(a)));
+});

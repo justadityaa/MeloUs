@@ -94,6 +94,9 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
   var confirmBlock by remember { mutableStateOf<String?>(null) }
   var confirmSignOut by remember { mutableStateOf(false) }
   var reportPeer by remember { mutableStateOf<String?>(null) }
+  var confirmDeletion by remember { mutableStateOf(false) }
+  var deletionStatus by remember { mutableStateOf<String?>(null) }
+  var threadPeers by remember { mutableStateOf<List<String>>(emptyList()) }
   val presencePrefs = remember(context,uid) { context.getSharedPreferences("melous_presence", Context.MODE_PRIVATE) }
   var sharePresence by remember(uid) { mutableStateOf(presencePrefs.getBoolean(uid,false)) }
   var avatars by remember { mutableStateOf<Map<String,android.graphics.Bitmap>>(emptyMap()) }
@@ -144,9 +147,18 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
     val f = privateUser.collection("nicknames").addSnapshotListener { s,e ->
       if (e != null) error = "Unable to load nicknames." else nicknames = s?.documents.orEmpty().associate { it.id to it.getString("nickname").orEmpty() }
     }
-    onDispose { a.remove(); b.remove(); c.remove(); d.remove(); f.remove() }
+    val g = db.collection("threads").whereArrayContains("members", uid).addSnapshotListener { snap,e ->
+      if (e != null) error = "Unable to load conversations."
+      else threadPeers = snap?.documents.orEmpty().mapNotNull { doc ->
+        (doc.get("members") as? List<*>)?.filterIsInstance<String>()?.firstOrNull { it != uid }
+      }.distinct()
+    }
+    val deletion = db.collection("deletionRequests").document(uid).addSnapshotListener { doc,e ->
+      if (e == null) deletionStatus = doc?.getString("status")
+    }
+    onDispose { a.remove(); b.remove(); c.remove(); d.remove(); f.remove(); g.remove(); deletion.remove() }
   }
-  val peerIds = friends.map { it.peer(uid) }.distinct().sorted()
+  val peerIds = (friends.map { it.peer(uid) } + threadPeers).distinct().sorted()
   LaunchedEffect(peerIds, blocks) {
     val result = mutableMapOf<String,SocialProfile>()
     for (id in peerIds.filterNot { it in blocks }) {
@@ -182,7 +194,8 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
 
   if (chat != null) {
     val peer = chat ?: return
-    PrivateChat(db, uid, peer, label(peer), activeRoom, onBack = { chat = null }, onJoinInvitation = onJoinInvitation)
+    val canSend = friends.any { it.accepted && it.peer(uid) == peer } && peer !in blocks
+    PrivateChat(db, uid, peer, label(peer), activeRoom, canSend, onBack = { chat = null }, onJoinInvitation = onJoinInvitation)
     return
   }
 
@@ -192,7 +205,7 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
       TextButton(onClick = onClose) { Text("Close") }
     }
     TabRow(selectedTabIndex = tab) {
-      listOf("Friends", "Find", "Profile").forEachIndexed { i, title ->
+      listOf("Friends", "Find", "Chats", "Profile").forEachIndexed { i, title ->
         Tab(selected = tab == i, onClick = { tab = i; error = null; notice = null }, text = { Text(title) })
       }
     }
@@ -279,6 +292,22 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
         }
         if (lookup == null && notice == "Search finished") Text("No matching available account.")
       }
+      2 -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text("Conversations", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp)) }
+        if (threadPeers.isEmpty()) item { Text("Start a conversation from your friends list.") }
+        items(threadPeers, key = { "conversation-" + it }) { peer ->
+          Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              SocialAvatar(avatars[peer], label(peer))
+              Column(Modifier.weight(1f)) {
+                Text(label(peer), fontWeight = FontWeight.SemiBold)
+                if (peer in blocks || friends.none { it.accepted && it.peer(uid) == peer }) Text("Saved history", style = MaterialTheme.typography.bodySmall)
+              }
+              TextButton(onClick = { chat = peer }) { Text("Open") }
+            }
+          }
+        }
+      }
       else -> {
         var name by remember(own?.name) { mutableStateOf(own?.name.orEmpty()) }
         var bio by remember(own?.bio) { mutableStateOf(own?.bio.orEmpty()) }
@@ -319,6 +348,21 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
               act("Profile updated") { db.collection("profiles").document(uid).update(mapOf("displayName" to name.trim(), "bio" to bio)).await() }
             }) { Text("Save profile") }
             TextButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
+          }
+          item {
+            Text("Account privacy", style = MaterialTheme.typography.titleMedium)
+            Text("Your messages are stored in Firebase and readable by conversation participants. They are not end-to-end encrypted.", style = MaterialTheme.typography.bodySmall)
+            Text("Account removal requires an owner review. Other participants' conversation history may be retained.", style = MaterialTheme.typography.bodySmall)
+            if (deletionStatus == "pending") {
+              Text("Deletion requested · awaiting owner review")
+              TextButton(enabled = !busy, onClick = {
+                act("Deletion request cancelled") { db.collection("deletionRequests").document(uid).delete().await() }
+              }) { Text("Cancel deletion request") }
+            } else if (deletionStatus != null) {
+              Text("Deletion request: " + deletionStatus)
+            } else {
+              TextButton(enabled = !busy, onClick = { confirmDeletion = true }) { Text("Request account deletion", color = MaterialTheme.colorScheme.error) }
+            }
           }
         }
       }
@@ -365,23 +409,42 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
       }) { Text("Record report") } },
       dismissButton = { TextButton(onClick = { reportPeer = null }) { Text("Cancel") } })
   }
+  if (confirmDeletion) AlertDialog(onDismissRequest = { confirmDeletion = false },
+    title = { Text("Request account deletion?") },
+    text = { Text("This sends a deletion request to the owner. It does not immediately delete your account. You may cancel before review begins. Copies of messages in other participants' conversations may be retained.") },
+    confirmButton = { TextButton(onClick = {
+      confirmDeletion = false
+      act("Deletion request submitted") {
+        db.collection("deletionRequests").document(uid).set(mapOf("status" to "pending", "createdAt" to FieldValue.serverTimestamp())).await()
+      }
+    }) { Text("Submit request") } },
+    dismissButton = { TextButton(onClick = { confirmDeletion = false }) { Text("Cancel") } })
   if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false }, title = { Text("Sign out of MeloUs?") },
     text = { Text("Your account and private messages are kept online.") },
     confirmButton = { TextButton(onClick = onSignOut) { Text("Sign out") } },
     dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
 }
 
-private data class ChatMessage(val id: String, val sender: String, val text: String, val roomCode: String?)
+private data class ChatMessage(val id: String, val sender: String, val text: String, val roomCode: String?, val time: Long)
+private fun DocumentSnapshot.chatMessage(): ChatMessage? {
+  val sender = getString("sender") ?: return null
+  return ChatMessage(id, sender, getString("text").orEmpty(), getString("roomCode"),
+    getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.toDate()?.time ?: 0L)
+}
 
 @Composable
-private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, activeRoom: String?, onBack: () -> Unit, onJoinInvitation: (String) -> Unit) {
+private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, activeRoom: String?, canSend: Boolean, onBack: () -> Unit, onJoinInvitation: (String) -> Unit) {
   val scope = rememberCoroutineScope()
   val members = remember(uid, peer) { listOf(uid, peer).sorted() }
   val thread = remember(db, members) { db.collection("threads").document(members.joinToString("_")) }
   var ready by remember(thread) { mutableStateOf(false) }
   var retry by remember { mutableIntStateOf(0) }
   var error by remember { mutableStateOf<String?>(null) }
-  var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+  var history by remember(thread) { mutableStateOf<Map<String,ChatMessage>>(emptyMap()) }
+  var cursor by remember(thread) { mutableStateOf<DocumentSnapshot?>(null) }
+  var more by remember(thread) { mutableStateOf(true) }
+  var loadingOlder by remember(thread) { mutableStateOf(false) }
+  val messages = remember(history) { history.values.sortedWith(compareByDescending<ChatMessage> { it.time }.thenByDescending { it.id }) }
   var draft by remember { mutableStateOf("") }
   var sending by remember { mutableStateOf(false) }
   var inviteToJoin by remember { mutableStateOf<String?>(null) }
@@ -401,24 +464,31 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { error = "Conversation unavailable. Check friendship and internet connection." }
   }
+  val messageQuery = remember(thread) { thread.collection("messages").orderBy("createdAt", Query.Direction.DESCENDING) }
   DisposableEffect(thread, ready) {
-    val reg = if (ready) thread.collection("messages").orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
+    val reg = if (ready) messageQuery.limit(100)
       .addSnapshotListener { snapshot, e ->
         if (e != null) error = "Could not load messages."
-        else messages = snapshot?.documents.orEmpty().mapNotNull { d ->
-          val sender = d.getString("sender") ?: return@mapNotNull null
-          ChatMessage(d.id, sender, d.getString("text").orEmpty(), d.getString("roomCode"))
+        else if (snapshot != null) {
+          val docs = snapshot.documents
+          history = history + docs.mapNotNull { it.chatMessage() }.associateBy { it.id }
+          if (cursor == null && !snapshot.metadata.isFromCache && docs.isNotEmpty()) {
+            cursor = docs.last()
+            more = docs.size == 100
+          }
         }
       } else null
     onDispose { reg?.remove() }
   }
-  LaunchedEffect(messages.firstOrNull()?.id) { if (messages.isNotEmpty()) listState.scrollToItem(0) }
+  LaunchedEffect(messages.firstOrNull()?.id) {
+    if (messages.isNotEmpty() && listState.firstVisibleItemIndex < 2) listState.scrollToItem(0)
+  }
   Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       TextButton(onClick = onBack) { Text("Back") }
       Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
     }
-    Text("Private conversation · latest 100 messages", style = MaterialTheme.typography.bodySmall)
+    Text(if (canSend) "Private conversation" else "Saved conversation · read only", style = MaterialTheme.typography.bodySmall)
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (!ready && error != null) TextButton(onClick = { retry++ }) { Text("Retry") }
     if (!ready && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -437,8 +507,24 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
           }
         }
       }
+      if (more && cursor != null) item(key = "load-older") {
+        TextButton(enabled = !loadingOlder, onClick = {
+          val start = cursor ?: return@TextButton
+          loadingOlder = true
+          scope.launch {
+            try {
+              val page = messageQuery.startAfter(start).limit(100).get().await().documents
+              history = history + page.mapNotNull { it.chatMessage() }.associateBy { it.id }
+              if (page.isNotEmpty()) cursor = page.last()
+              more = page.size == 100
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "Could not load older messages. Try again." }
+            finally { loadingOlder = false }
+          }
+        }) { Text(if (loadingOlder) "Loading…" else "Load older messages") }
+      }
     }
-    activeRoom?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("^[A-Z0-9]{8}$")) }?.let { code ->
+    activeRoom?.takeIf { canSend }?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("^[A-Z0-9]{8}$")) }?.let { code ->
       TextButton(enabled = ready && !sending, onClick = {
         sending = true; error = null
         scope.launch {
@@ -451,9 +537,9 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
       }) { Text("Invite to your current listening room") }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-      OutlinedTextField(draft, { draft = it.take(4000) }, placeholder = { Text("Message…") },
+      OutlinedTextField(draft, { draft = it.take(4000) }, enabled = canSend, placeholder = { Text(if (canSend) "Message…" else "Conversation read only") },
         modifier = Modifier.weight(1f), maxLines = 4)
-      TextButton(enabled = ready && !sending && draft.isNotBlank(), onClick = {
+      TextButton(enabled = canSend && ready && !sending && draft.isNotBlank(), onClick = {
         val text = draft.trim()
         sending = true; error = null
         scope.launch {
