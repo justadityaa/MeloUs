@@ -299,8 +299,13 @@ async def reap():
                 if u["offline"] is not None and time.monotonic() - u["offline"] > TTL:
                     await remove(u)
 
+async def health(connection, request):
+    if request.path == "/health":
+        return connection.respond(200, "MeloUs relay healthy\n")
+    return None
+
 async def main():
-    async with serve(handle, "0.0.0.0", int(os.getenv("PORT", "7860")), max_size=262144, max_queue=16):
+    async with serve(handle, "0.0.0.0", int(os.getenv("PORT", "7860")), max_size=262144, max_queue=16, process_request=health):
         await reap()
 
 if __name__ == "__main__":
