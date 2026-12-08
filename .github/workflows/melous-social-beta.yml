@@ -55,10 +55,22 @@ jobs:
           test -n "$APK"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
           "$APKSIGNER" verify --print-certs "$APK" | grep -i 'e389fa4fcf2ea335ecd9a779c932a8a411518763'
+      - name: Verify shareable APK name and embedded icon
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find app/build/outputs/apk -name '*.apk')
+          test "${#APKS[@]}" -eq 1
+          APK="${APKS[0]}"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -n1)
+          "$AAPT" dump badging "$APK" > apk-badging.txt
+          grep -F "application-label:'MeloUs'" apk-badging.txt
+          grep -E 'application-icon-[0-9]+:.*melous_apk_icon.*png' apk-badging.txt
+          mkdir -p dist
+          cp "$APK" dist/MeloUs-2.0.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MeloUs-2.0-Combined-Beta
-          path: app/build/outputs/apk/**/*.apk
+          path: dist/MeloUs-2.0.apk
       - name: Clean up private key
         if: always()
         run: rm -f melous-beta.p12
