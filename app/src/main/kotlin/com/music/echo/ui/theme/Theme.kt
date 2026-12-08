@@ -83,7 +83,7 @@ fun echomusicTheme(
       if (darkTheme && pureBlack) {
         baseColorScheme.pureBlack(true).let { scheme ->
           if (themeColor == DefaultThemeColor && !isMonochrome) {
-            scheme.copy(primary = Color(0xFFE43A50), onPrimary = Color(0xFF050505), primaryContainer = Color(0xFFA80720), onPrimaryContainer = Color(0xFFFFFFFF), onSurface = Color(0xFFE5E5E5))
+            scheme.copy(primary = Color(0xFFEF405B), onPrimary = Color(0xFF050505), primaryContainer = Color(0xFFA80720), onPrimaryContainer = Color(0xFFFFFFFF), secondary = Color(0xFFC0C0C0), onSecondary = Color(0xFF151515), tertiary = Color(0xFFE5E5E5), onTertiary = Color(0xFF151515), onSurface = Color(0xFFE5E5E5), onBackground = Color(0xFFE5E5E5), surfaceVariant = Color(0xFF151515), onSurfaceVariant = Color(0xFFC0C0C0), outline = Color(0xFF777777), outlineVariant = Color(0xFF353535))
           } else scheme
         }
       } else {

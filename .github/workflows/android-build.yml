@@ -94,5 +94,5 @@ jobs:
     - name: Upload Universal APK
       uses: actions/upload-artifact@v7
       with:
-        name: Echo-Music-Universal-APK
+        name: MeloUs-Universal-APK
         path: app/build/outputs/apk/**/*.apk

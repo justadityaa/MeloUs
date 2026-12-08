@@ -166,101 +166,29 @@ fun AboutScreen(
 
       item {
         Material3SettingsGroup(
-          title = "Developer",
-          items =
-            listOf(
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.website),
-                title = { Text("Website") },
-                description = { Text("iad1tya.cyou") },
-                onClick = { uriHandler.openUri("https://iad1tya.cyou") },
-              ),
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.ic_instagram_new),
-                title = { Text("Instagram") },
-                description = { Text("@iad1tya") },
-                onClick = { uriHandler.openUri("https://instagram.com/iad1tya") },
-              ),
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.ic_x_new),
-                title = { Text("X (Twitter)") },
-                description = { Text("@xad1tya") },
-                onClick = { uriHandler.openUri("https://x.com/xad1tya") },
-              ),
+          title = "MeloUs • Open source",
+          items = listOf(
+            Material3SettingsItem(
+              icon = painterResource(R.drawable.github),
+              title = { Text("MeloUs source code") },
+              description = { Text("Independent music listening and synchronization") },
+              onClick = { uriHandler.openUri("https://github.com/justadityaa/MeloUs") },
             ),
+            Material3SettingsItem(
+              icon = painterResource(R.drawable.github),
+              title = { Text("Original project: Echo Music") },
+              description = { Text("Original developers, contributors and copyright notices") },
+              onClick = { uriHandler.openUri("https://github.com/EchoMusicApp/Echo-Music") },
+            ),
+            Material3SettingsItem(
+              icon = painterResource(R.drawable.website),
+              title = { Text("GNU General Public License v3.0") },
+              description = { Text("Open-source license and corresponding source") },
+              onClick = { uriHandler.openUri("https://github.com/justadityaa/MeloUs/blob/main/LICENSE") },
+            ),
+          ),
         )
       }
-
-      item {
-        Material3SettingsGroup(
-          title = "Support",
-          items =
-            listOf(
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.coffee),
-                title = { Text("Buy Me a Coffee") },
-                description = { Text("buymeacoffee.com/iad1tya") },
-                onClick = { uriHandler.openUri("https://buymeacoffee.com/iad1tya") },
-              ),
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.ic_patreon_new),
-                title = { Text("Patreon") },
-                description = { Text("patreon.com/cw/iad1tya") },
-                onClick = { uriHandler.openUri("https://www.patreon.com/cw/iad1tya") },
-              ),
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.upi_new),
-                title = { Text("UPI") },
-                description = { Text("iad1tya@upi") },
-                onClick = {
-                  uriHandler.openUri(
-                    "https://intradeus.github.io/http-protocol-redirector/?r=upi://pay?pa=iad1tya@upi&pn=Aditya%20Yadav&am=&tn=Thank%20You%20so%20much%20for%20this%20support",
-                  )
-                },
-              ),
-            ),
-        )
-      }
-
-      item {
-        Material3SettingsGroup(
-          title = "Community",
-          items =
-            listOf(
-              Material3SettingsItem(
-                icon = painterResource(R.drawable.ic_discord_new),
-                title = { Text("Discord") },
-                description = { Text("discord.gg/Xt5hgsJJuA") },
-                onClick = { uriHandler.openUri("https://discord.gg/Xt5hgsJJuA") },
-              ),
-            ),
-        )
-      }
-
-      /* item {
-          AboutSectionCard(title = "App") {
-              AboutActionRow(
-                  icon = painterResource(R.drawable.github),
-                  title = "GitHub",
-                  subtitle = "EchoMusicApp/Echo-Music",
-                  onClick = { uriHandler.openUri("https://github.com/EchoMusicApp/Echo-Music") },
-              )
-              AboutDivider()
-              AboutActionRow(
-                  icon = painterResource(R.drawable.ic_discord_new),
-                  title = "Discord",
-                  subtitle = "discord.gg/EcfV3AxH5c",
-                  onClick = { uriHandler.openUri("https://discord.gg/EcfV3AxH5c") },
-              )
-              AboutDivider()
-              AboutActionRow(
-                  icon = painterResource(R.drawable.ic_telegram_new),
-                  title = "Telegram",
-                  subtitle = "t.me/EchoMusicApp",
-                  onClick = { uriHandler.openUri("https://t.me/EchoMusicApp") },
-              )
-          }
-      } */
 
     }
   }
@@ -273,116 +201,19 @@ private fun AboutAppCard() {
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-
-    var isEasterEggActive by remember { mutableStateOf(false) }
-    val rotation by
-      animateFloatAsState(
-        targetValue = if (isEasterEggActive) 180f else 0f,
-        animationSpec =
-          spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-        label = "flip",
-      )
-
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by
-      animateFloatAsState(
-        targetValue = if (isPressed) 0.85f else 1f,
-        animationSpec =
-          spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-          ),
-        label = "scale",
-      )
-
-    Box(
-      modifier =
-        Modifier.size(100.dp)
-          .graphicsLayer {
-            rotationY = rotation
-            scaleX = scale
-            scaleY = scale
-            cameraDistance = 12f * density
-          }
-          .clip(CircleShape)
-          .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = { isEasterEggActive = !isEasterEggActive },
-          ),
-      contentAlignment = Alignment.Center,
-    ) {
-      if (rotation <= 90f) {
-        Image(
-          painter = painterResource(R.drawable.ic_launcher_nobg),
-          contentDescription = null,
-          colorFilter = ColorFilter.tint(if (isDark) Color.White else Color(0xFFEA3829)),
-          modifier = Modifier.fillMaxSize(),
-        )
-      } else {
-        coil3.compose.AsyncImage(
-          model = "https://avatars.githubusercontent.com/u/147871321?v=4",
-          contentDescription = null,
-          modifier =
-            Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }, // Un-flip the backside image
-          contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-        )
-      }
-    }
-
-    Spacer(Modifier.height(4.dp))
-
+    Image(
+      painter = painterResource(R.drawable.melous_brand_mark),
+      contentDescription = "MeloUs logo",
+      modifier = Modifier.size(128.dp),
+    )
     Text(
-      text = if (rotation <= 90f) "Echo Music" else "Developed by Aditya",
-      style = MaterialTheme.typography.titleLarge,
+      text = "MeloUs",
+      style = MaterialTheme.typography.headlineLarge,
+      fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
       fontWeight = FontWeight.Bold,
       color = MaterialTheme.colorScheme.onSurface,
     )
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-      ) {
-        Text(
-          text = BuildConfig.VERSION_NAME,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.primary,
-          fontWeight = FontWeight.Medium,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-      }
-      if (BuildConfig.DEBUG) {
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
-        ) {
-          Text(
-            text = "DEBUG",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-          )
-        }
-      } else {
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f),
-        ) {
-          Text(
-            text = BuildConfig.ARCHITECTURE.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.secondary,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-          )
-        }
-      }
-    }
+    Text("Miles apart, melodies together.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Version " + BuildConfig.VERSION_NAME, color = MaterialTheme.colorScheme.primary)
   }
 }
