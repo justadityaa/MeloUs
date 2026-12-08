@@ -7,7 +7,15 @@ import android.view.WindowManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -153,7 +161,9 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
   var busy by remember { mutableStateOf(false) }
   var query by remember { mutableStateOf("") }
   var lookup by remember { mutableStateOf<SocialProfile?>(null) }
-  var tab by remember { mutableIntStateOf(0) }
+  var tab by remember { mutableIntStateOf(2) }
+  var inboxSearch by remember { mutableStateOf("") }
+  var previews by remember { mutableStateOf<Map<String, ChatMessage>>(emptyMap()) }
   var chat by remember(initialPeer) { mutableStateOf(initialPeer) }
   var nicknamePeer by remember { mutableStateOf<String?>(null) }
   var confirmBlock by remember { mutableStateOf<String?>(null) }
@@ -213,8 +223,8 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
       if (e != null) error = "Unable to load nicknames." else nicknames = s?.documents.orEmpty().associate { it.id to it.getString("nickname").orEmpty() }
     }
     val g = db.collection("threads").whereArrayContains("members", uid).addSnapshotListener { snap,e ->
-      if (e != null) error = "Unable to load conversations."
-      else threadPeers = snap?.documents.orEmpty().mapNotNull { doc ->
+      // Direct friend lookups keep the inbox usable with older deployed list rules.
+      if (e == null) threadPeers = snap?.documents.orEmpty().mapNotNull { doc ->
         (doc.get("members") as? List<*>)?.filterIsInstance<String>()?.firstOrNull { it != uid }
       }.distinct()
     }
@@ -223,7 +233,21 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
     }
     onDispose { a.remove(); b.remove(); c.remove(); d.remove(); f.remove(); g.remove(); deletion.remove() }
   }
-  val peerIds = (friends.map { it.peer(uid) } + threadPeers).distinct().sorted()
+  val peerIds = (friends.map { it.peer(uid) } + threadPeers + listOfNotNull(chat)).distinct().sorted()
+  val inboxPeers = (threadPeers + friends.filter { it.accepted }.map { it.peer(uid) }).distinct().filterNot { it in blocks }
+  DisposableEffect(db, uid, inboxPeers.sorted()) {
+    val regs = inboxPeers.map { peer ->
+      val thread = db.collection("threads").document(listOf(uid, peer).sorted().joinToString("_"))
+      thread.collection("messages").orderBy("createdAt", Query.Direction.DESCENDING).limit(1)
+        .addSnapshotListener { snap, e ->
+          if (e == null) {
+            val msg = snap?.documents?.firstOrNull()?.chatMessage()
+            previews = if (msg != null) previews + (peer to msg) else previews - peer
+          }
+        }
+    }
+    onDispose { regs.forEach { it.remove() } }
+  }
   LaunchedEffect(peerIds, blocks) {
     val result = mutableMapOf<String,SocialProfile>()
     for (id in peerIds.filterNot { it in blocks }) {
@@ -257,16 +281,44 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
   fun label(peer: String): String = nicknames[peer]?.takeIf { it.isNotBlank() }
     ?: profiles[peer]?.name?.takeIf { it.isNotBlank() } ?: "MeloUs user"
 
-  if (chat != null) {
-    val peer = chat ?: return
-    val canSend = friends.any { it.accepted && it.peer(uid) == peer } && peer !in blocks
-    PrivateChat(db, uid, peer, label(peer), activeRoom, canSend, onBack = { chat = null }, onJoinInvitation = onJoinInvitation, themeName = themeName, onNextTheme = onNextTheme)
-    return
+  fun inviteFriend(peer: String) {
+    act("Listening invitation sent") {
+      val listening = checkNotNull(manager)
+      val profile = checkNotNull(own)
+      val code = listening.roomState.value?.roomCode ?: run {
+        listening.createRoom(profile.username)
+        withTimeoutOrNull(15000L) { listening.roomState.first { it?.roomCode?.length == 8 }?.roomCode } ?: throw IllegalStateException("Room creation timed out")
+      }
+      val members = listOf(uid, peer).sorted()
+      val thread = db.collection("threads").document(members.joinToString("_"))
+      try { check(thread.get().await().exists()) }
+      catch (e: CancellationException) { throw e }
+      catch (_: Exception) {
+        try { thread.set(mapOf("members" to members, "createdAt" to FieldValue.serverTimestamp())).await() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { check(thread.get().await().exists()) }
+      }
+      val message = thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
+        "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await()
+      MeloUsPushDispatch.enqueue(context, uid, thread.id, message.id)
+    }
+
   }
 
-  Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
+  if (chat != null) {
+    val peer = chat ?: return
+    val friendship = friends.firstOrNull { it.accepted && it.peer(uid) == peer }
+    val canSend = friendship != null && peer !in blocks
+    PrivateChat(db, uid, peer, label(peer), profiles[peer]?.username.orEmpty(), avatars[peer],
+      activeRoom, canSend, onBack = { chat = null }, onJoinInvitation = onJoinInvitation,
+      themeName = themeName, onNextTheme = onNextTheme,
+      onInvite = if (canSend && manager != null && own != null && !busy) ({ inviteFriend(peer) }) else null,
+      onNickname = { nicknamePeer = peer }, onBlock = { confirmBlock = peer }, onReport = { reportPeer = peer },
+      onRemove = if (friendship != null) ({ act("Friend removed") { db.collection("friendships").document(friendship.id).delete().await() } }) else null,
+      notice = notice, hubError = error)
+  } else Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(16.dp)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-      Text("MeloUs Social", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+      Text("MeloUs", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
       TextButton(onClick = onClose) { Text("Close") }
     }
     TabRow(selectedTabIndex = tab) {
@@ -284,56 +336,33 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
         if (visible.isEmpty()) item { Text("No friends yet. Find someone using their exact username or MeloUs ID.") }
         items(visible.sortedBy { if (!it.accepted && it.recipient == uid) 0 else if (it.accepted) 1 else 2 }, key = { it.id }) { f ->
           val peer = f.peer(uid)
-          Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SocialAvatar(avatars[peer], label(peer))
-                Column {
-                  Text(label(peer), fontWeight = FontWeight.SemiBold)
-                  if (f.accepted) activityTimes[peer]?.let { last ->
-                    Text(if (now - last in 0..180000) "Active recently" else "Not recently active",
-                      style = MaterialTheme.typography.bodySmall)
-                  }
-                }
+          var menu by remember(f.id) { mutableStateOf(false) }
+          Row(Modifier.fillMaxWidth().clickable(enabled = f.accepted) { chat = peer }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SocialAvatar(avatars[peer], label(peer), 54)
+            Column(Modifier.weight(1f)) {
+              Text(label(peer), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(profiles[peer]?.let { "@" + it.username } ?: "MeloUs user", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (!f.accepted) Text(if (f.recipient == uid) "Incoming request" else "Request sent", style = MaterialTheme.typography.labelSmall)
+            }
+            if (f.accepted) {
+              IconButton(enabled = !busy && manager != null && own != null, onClick = { inviteFriend(peer) }) {
+                Icon(Icons.Default.PlayArrow, contentDescription = "Listen together")
               }
-              profiles[peer]?.let { Text("@" + it.username, style = MaterialTheme.typography.bodySmall) }
-              Text(if (f.accepted) "Friends" else if (f.recipient == uid) "Incoming request" else "Request sent")
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            } else if (f.recipient == uid) {
+              TextButton(enabled = !busy, onClick = { act("Request accepted") { db.collection("friendships").document(f.id).update("status", "accepted").await() } }) { Text("Accept") }
+            }
+            Box {
+              IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Friend options") }
+              DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (f.accepted) {
-                  Button(enabled = !busy, onClick = { chat = peer }) { Text("Message") }
-                  TextButton(enabled = !busy, onClick = { nicknamePeer = peer }) { Text("Nickname") }
-                } else if (f.recipient == uid) {
-                  Button(enabled = !busy, onClick = { act("Request accepted") { db.collection("friendships").document(f.id).update("status", "accepted").await() } }) { Text("Accept") }
+                  DropdownMenuItem(text = { Text("Private nickname") }, onClick = { menu = false; nicknamePeer = peer })
                 }
-                TextButton(enabled = !busy, onClick = { act(if (f.accepted) "Friend removed" else "Request removed") { db.collection("friendships").document(f.id).delete().await() } }) { Text(if (f.accepted) "Remove" else "Cancel") }
-              }
-              if (f.accepted) {
-                OutlinedButton(enabled = !busy && manager != null && own != null, onClick = {
-                  act("Listening invitation sent") {
-                    val listening = checkNotNull(manager)
-                    val profile = checkNotNull(own)
-                    val code = listening.roomState.value?.roomCode ?: run {
-                      listening.createRoom(profile.username)
-                      withTimeout(15000L) { listening.roomState.first { it?.roomCode?.length == 8 }?.roomCode ?: error("Missing room") }
-                    }
-                    val members = listOf(uid, peer).sorted()
-                    val thread = db.collection("threads").document(members.joinToString("_"))
-                    try { check(thread.get().await().exists()) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) {
-                      try { thread.set(mapOf("members" to members, "createdAt" to FieldValue.serverTimestamp())).await() }
-                      catch (e: CancellationException) { throw e }
-                      catch (_: Exception) { check(thread.get().await().exists()) }
-                    }
-                    val message = thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
-                      "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await()
-                    MeloUsPushDispatch.enqueue(context, uid, thread.id, message.id)
-                  }
-                }) { Text("Listen Together") }
-              }
-              Row {
-                TextButton(enabled = !busy, onClick = { confirmBlock = peer }) { Text("Block") }
-                TextButton(enabled = !busy, onClick = { reportPeer = peer }) { Text("Report") }
+                DropdownMenuItem(text = { Text(if (f.accepted) "Remove friend" else "Cancel request") },
+                  onClick = { menu = false; act("Friendship updated") { db.collection("friendships").document(f.id).delete().await() } })
+                DropdownMenuItem(text = { Text("Block") }, onClick = { menu = false; confirmBlock = peer })
+                DropdownMenuItem(text = { Text("Report") }, onClick = { menu = false; reportPeer = peer })
               }
             }
           }
@@ -381,18 +410,30 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
         }
         if (lookup == null && notice == "Search finished") Text("No matching available account.")
       }
-      2 -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Conversations", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp)) }
-        if (threadPeers.isEmpty()) item { Text("Start a conversation from your friends list.") }
-        items(threadPeers, key = { "conversation-" + it }) { peer ->
-          Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              SocialAvatar(avatars[peer], label(peer))
+      2 -> Column(Modifier.weight(1f).padding(top = 10.dp)) {
+        OutlinedTextField(inboxSearch, { inboxSearch = it.take(80) }, placeholder = { Text("Search messages") },
+          modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(24.dp))
+        Spacer(Modifier.height(14.dp))
+        Text("Messages", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        val visible = inboxPeers.filter { inboxSearch.isBlank() || label(it).contains(inboxSearch, true) ||
+          profiles[it]?.username?.contains(inboxSearch,true) == true || previews[it]?.text?.contains(inboxSearch,true) == true }
+          .sortedWith(compareByDescending<String> { previews[it]?.time ?: 0L }.thenBy { label(it).lowercase(Locale.ROOT) })
+        LazyColumn(Modifier.weight(1f)) {
+          if (visible.isEmpty()) item { Text("No conversations yet. Find a friend to start chatting.", Modifier.padding(vertical = 20.dp)) }
+          items(visible, key = { "conversation-" + it }) { peer ->
+            val preview = previews[peer]
+            Row(Modifier.fillMaxWidth().clickable { chat = peer }.padding(vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+              SocialAvatar(avatars[peer], label(peer), 58)
               Column(Modifier.weight(1f)) {
-                Text(label(peer), fontWeight = FontWeight.SemiBold)
-                if (peer in blocks || friends.none { it.accepted && it.peer(uid) == peer }) Text("Saved history", style = MaterialTheme.typography.bodySmall)
+                Text(label(peer), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (preview == null) "Start a conversation" else
+                  (if (preview.sender == uid) "You: " else "") + preview.text,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
-              TextButton(onClick = { chat = peer }) { Text("Open") }
+              if (preview != null && preview.time > 0) Text(java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(preview.time)),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
           }
         }
@@ -522,7 +563,12 @@ private fun DocumentSnapshot.chatMessage(): ChatMessage? {
 }
 
 @Composable
-private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, activeRoom: String?, canSend: Boolean, onBack: () -> Unit, onJoinInvitation: (String) -> Unit, themeName: String, onNextTheme: () -> Unit) {
+private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String,
+  username: String, avatar: android.graphics.Bitmap?, activeRoom: String?, canSend: Boolean,
+  onBack: () -> Unit, onJoinInvitation: (String) -> Unit, themeName: String, onNextTheme: () -> Unit,
+  onInvite: (() -> Unit)?, onNickname: () -> Unit, onBlock: () -> Unit, onReport: () -> Unit,
+  onRemove: (() -> Unit)?, notice: String?, hubError: String?) {
+  var menu by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val members = remember(uid, peer) { listOf(uid, peer).sorted() }
@@ -575,12 +621,30 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
   }
   Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(12.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      TextButton(onClick = onBack) { Text("Back") }
-      Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
-      TextButton(onClick = onNextTheme) { Text("Theme") }
+      IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+      SocialAvatar(avatar, title, 42)
+      Spacer(Modifier.width(10.dp))
+      Column(Modifier.weight(1f)) {
+        Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (username.isNotBlank()) "@"+username else "Private conversation",
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      IconButton(enabled = onInvite != null, onClick = { onInvite?.invoke() }) { Icon(Icons.Default.PlayArrow, contentDescription = "Listen together") }
+      Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Chat options") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+          DropdownMenuItem(text = { Text("Theme · "+themeName) }, onClick = { menu = false; onNextTheme() })
+          if (canSend) DropdownMenuItem(text = { Text("Private nickname") }, onClick = { menu = false; onNickname() })
+          if (onRemove != null) DropdownMenuItem(text = { Text("Remove friend") }, onClick = { menu = false; onRemove() })
+          DropdownMenuItem(text = { Text("Block") }, onClick = { menu = false; onBlock() })
+          DropdownMenuItem(text = { Text("Report") }, onClick = { menu = false; onReport() })
+        }
+      }
     }
-    Text(themeName, style = MaterialTheme.typography.labelSmall)
-    Text(if (canSend) "Private conversation" else "Saved conversation · read only", style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+    if (!canSend) Text("Saved conversation · read only", style = MaterialTheme.typography.bodySmall)
+    notice?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
+    hubError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (!ready && error != null) TextButton(onClick = { retry++ }) { Text("Retry") }
     if (!ready && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -588,11 +652,15 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
       items(messages, key = { it.id }) { msg ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.sender == uid) Arrangement.End else Arrangement.Start) {
+          if (msg.sender != uid) {
+            SocialAvatar(avatar, title, 24)
+            Spacer(Modifier.width(6.dp))
+          }
           Surface(color = if (msg.sender == uid) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0xFF242424),
-            shape = MaterialTheme.shapes.large, modifier = Modifier.widthIn(max = 280.dp)) {
-            Column(Modifier.padding(12.dp)) {
+            shape = RoundedCornerShape(20.dp), modifier = Modifier.widthIn(max = 275.dp)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
               SelectionContainer { Text(msg.text, color = Color.White) }
-              if (msg.time > 0L) Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(msg.time)),
+              if (msg.time > 0L) Text(java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(msg.time)),
                 color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
               msg.roomCode?.takeIf { it.matches(Regex("^[A-Z0-9]{8}$")) && msg.sender != uid }?.let { code ->
                 TextButton(onClick = { inviteToJoin = code }) { Text("Open listening room") }
@@ -618,26 +686,11 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
         }) { Text(if (loadingOlder) "Loading…" else "Load older messages") }
       }
     }
-    activeRoom?.takeIf { canSend }?.uppercase(Locale.ROOT)?.takeIf { it.matches(Regex("^[A-Z0-9]{8}$")) }?.let { code ->
-      TextButton(enabled = ready && !sending, onClick = {
-        sending = true; error = null
-        scope.launch {
-          try {
-            val message = thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
-              "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await()
-            MeloUsPushDispatch.enqueue(context, uid, thread.id, message.id)
-          }
-          catch (e: CancellationException) { throw e }
-          catch (_: Exception) { error = "Invitation not sent. Check connection and friendship." }
-          finally { sending = false }
-        }
-      }) { Text("Invite to your current listening room") }
-    }
     Row(verticalAlignment = Alignment.CenterVertically) {
       OutlinedTextField(draft, { draft = it.take(4000) }, enabled = canSend, placeholder = { Text(if (canSend) "Message…" else "Conversation read only") },
-        modifier = Modifier.weight(1f), singleLine = true,
+        modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(28.dp),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done))
-      TextButton(enabled = canSend && ready && !sending && draft.isNotBlank(), onClick = {
+      IconButton(enabled = canSend && ready && !sending && draft.isNotBlank(), onClick = {
         val text = draft.trim()
         sending = true; error = null
         scope.launch {
@@ -649,7 +702,7 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
           catch (_: Exception) { error = "Message not sent. Your draft is retained." }
           finally { sending = false }
         }
-      }) { Text(if (sending) "Sending" else "Send") }
+      }) { Icon(Icons.Default.Send, contentDescription = if (sending) "Sending" else "Send") }
     }
   }
   inviteToJoin?.let { code ->
@@ -661,8 +714,8 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
 }
 
 @Composable
-private fun SocialAvatar(bitmap: android.graphics.Bitmap?, name: String) {
-  Surface(modifier = Modifier.size(48.dp).clip(CircleShape), color = Color(0xFF6C2330)) {
+private fun SocialAvatar(bitmap: android.graphics.Bitmap?, name: String, size: Int = 48) {
+  Surface(modifier = Modifier.size(size.dp).clip(CircleShape), color = Color(0xFF6C2330)) {
     if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Profile photo", modifier = Modifier.fillMaxSize(),
       contentScale = androidx.compose.ui.layout.ContentScale.Crop)
     else Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase(Locale.ROOT), color = Color.White) }

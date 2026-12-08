@@ -158,7 +158,10 @@ service cloud.firestore {
         && !blocked(d.members[0],d.members[1]);
     }
     match /threads/{thread} {
-      allow get, list: if member(resource.data);
+      allow get: if member(resource.data);
+      // Array-contains UID queries prove membership, but cannot prove list size.
+      // Creation still requires exactly two authenticated, accepted participants.
+      allow list: if signedIn() && request.auth.uid in resource.data.members;
       allow create: if request.resource.data.keys().hasAll(['members','createdAt'])
         && request.resource.data.keys().hasOnly(['members','createdAt'])
         && canMessage(request.resource.data)

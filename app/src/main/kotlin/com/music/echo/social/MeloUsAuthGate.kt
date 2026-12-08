@@ -224,7 +224,7 @@ private fun MeloUsIncomingNotifications(db: FirebaseFirestore, uid: String) {
                 if (message.metadata.hasPendingWrites()) return@forEach
                 val createdAt = message.getTimestamp("createdAt")?.toDate()?.time ?: return@forEach
                 if (known.add(message.id) && createdAt >= startedAt && message.getString("sender") != uid) {
-                  MeloUsPush.post(context, uid, doc.id, message.id, message.getString("roomCode") != null)
+                  MeloUsPreviewWorker.enqueue(context, uid, doc.id, message.id, message.getString("roomCode") != null)
                 }
               }
             }

@@ -72,7 +72,8 @@ internal object MeloUsPush {
     }
   }
 
-  @Synchronized fun post(context: Context, uid: String, threadId: String, messageId: String, invitation: Boolean) {
+  @Synchronized fun post(context: Context, uid: String, threadId: String, messageId: String, invitation: Boolean,
+    sender: String? = null, preview: String? = null) {
     if (!BuildConfig.MELOUS_SOCIAL_BETA || FirebaseAuth.getInstance().currentUser?.uid != uid) return
     if (threadId.length !in 1..257 || '/' in threadId || messageId.length !in 1..128 || '/' in messageId) return
     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
@@ -94,11 +95,19 @@ internal object MeloUsPush {
     launch.putExtra(MeloUsChatRoute.EXTRA_THREAD, threadId)
     val pending = PendingIntent.getActivity(context, (uid + threadId).hashCode(), launch,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val displayTitle = sender?.take(60)?.takeIf { it.isNotBlank() } ?: "MeloUs"
+    val content = preview?.take(400)?.takeIf { it.isNotBlank() } ?:
+      if (invitation) "Listening invitation" else "New private message"
+    val public = NotificationCompat.Builder(context, CHANNEL)
+      .setSmallIcon(R.drawable.melous_notification).setContentTitle("MeloUs")
+      .setContentText("New private message").build()
     val builder = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.melous_notification)
       .setColor(0xFFC51C35.toInt())
-      .setContentTitle(if (invitation) "MeloUs listening invitation" else "New MeloUs message")
-      .setContentText(if (invitation) "Open MeloUs to view your invitation." else "Open MeloUs to read your private message.")
+      .setContentTitle(displayTitle)
+      .setContentText(content)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+      .setPublicVersion(public)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setContentIntent(pending)
@@ -125,6 +134,6 @@ class MeloUsPushService : FirebaseMessagingService() {
     val uid = d["account"] ?: return
     val thread = d["thread"] ?: return
     val id = d["message"] ?: return
-    MeloUsPush.post(applicationContext, uid, thread, id, d["invitation"] == "true")
+    MeloUsPreviewWorker.enqueue(applicationContext, uid, thread, id, d["invitation"] == "true")
   }
 }

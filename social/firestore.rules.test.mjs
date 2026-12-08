@@ -1,7 +1,7 @@
 import { before, after, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, writeBatch, serverTimestamp, collection, getDocs, Bytes, deleteDoc } from 'firebase/firestore';
+import { query, where, doc, getDoc, setDoc, updateDoc, writeBatch, serverTimestamp, collection, getDocs, Bytes, deleteDoc } from 'firebase/firestore';
 let env;
 const db = uid => env.authenticatedContext(uid).firestore();
 const user = (d,uid) => doc(d,'profiles',uid);
@@ -39,6 +39,10 @@ test('identity, consent, private nicknames, chat isolation and blocking',async()
   await assertSucceeds(setDoc(th(a),{members:['alice','bob'],createdAt:serverTimestamp()}));
   await assertSucceeds(setDoc(msg(a,'one'),{sender:'alice',text:'Hello!',createdAt:serverTimestamp()}));
   await assertSucceeds(getDoc(msg(b,'one')));
+  await assertSucceeds(getDocs(query(collection(a,'threads'),where('members','array-contains','alice'))));
+  await assertSucceeds(getDocs(query(collection(e,'threads'),where('members','array-contains','eve'))));
+  await assertFails(getDocs(query(collection(e,'threads'),where('members','array-contains','alice'))));
+  await assertFails(getDocs(collection(a,'threads')));
   await assertFails(getDoc(msg(e,'one')));
   await assertFails(setDoc(msg(b,'spoof'),{sender:'alice',text:'spoof',createdAt:serverTimestamp()}));
   const nick=d=>doc(d,'privateUsers','alice','nicknames','bob');
