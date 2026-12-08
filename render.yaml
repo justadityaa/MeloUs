@@ -1,8 +1,0 @@
-services:
-  - type: web
-    name: melous-relay
-    runtime: docker
-    plan: free
-    branch: feature/melous-relay
-    rootDir: relay
-    healthCheckPath: /health
