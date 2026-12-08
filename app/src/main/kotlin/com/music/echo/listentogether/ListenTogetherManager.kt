@@ -205,8 +205,8 @@ constructor(
 
           lastSyncedIsPlaying = false
 
-          player.currentMetadata?.let { metadata ->
-            Timber.tag(TAG).d("Host sending track change: ${metadata.title}")
+          mediaItem.metadata?.let { metadata ->
+            Timber.tag(TAG).d("Sending track change: ${metadata.title}")
             sendTrackChange(metadata)
 
             val isPlaying = player.playWhenReady
@@ -272,12 +272,9 @@ constructor(
 
   private fun sendPlaybackActionWithSync(action: () -> Unit) {
     if (!canControlMusic) return
-    isSyncing = true
+    // Sending a network message does not mutate the local player.
+    // Do not suppress incoming commands during this operation.
     action()
-    scope.launch {
-      delay(300)
-      isSyncing = false
-    }
   }
 
   private fun refreshSyncCapabilities() {
@@ -426,6 +423,8 @@ constructor(
       is ListenTogetherEvent.RoomCreated -> {
         Timber.tag(TAG).d("Room created: ${event.roomCode}")
         try {
+          // New MeloUs rooms start with shared controls. The server still enforces permissions.
+          client.updateRoomSettings(true)
 
           val connection = playerConnection
           val player = connection?.player
@@ -480,7 +479,13 @@ constructor(
       }
       is ListenTogetherEvent.PlaybackSync -> {
         Timber.tag(TAG).d("PlaybackSync received: ${event.action.action}")
-        if (isSyncing) return
+        // CHANGE_TRACK and its following PLAY/PAUSE must not be dropped during buffering.
+        if (
+          isSyncing &&
+            event.action.action != PlaybackActions.CHANGE_TRACK &&
+            event.action.action != PlaybackActions.PLAY &&
+            event.action.action != PlaybackActions.PAUSE
+        ) return
         handlePlaybackSync(event.action)
       }
       is ListenTogetherEvent.UserJoined -> {
@@ -511,7 +516,7 @@ constructor(
       }
       is ListenTogetherEvent.BufferComplete -> {
         Timber.tag(TAG).d("BufferComplete for track: ${event.trackId}")
-        if (!isHost && bufferingTrackId == event.trackId) {
+        if (bufferingTrackId == event.trackId) {
           bufferCompleteReceivedForTrack = event.trackId
           applyPendingSyncIfReady()
         }
@@ -521,7 +526,7 @@ constructor(
           .d(
             "SyncStateReceived: playing=${event.state.isPlaying}, pos=${event.state.position}, track=${event.state.currentTrack?.id}",
           )
-        if (isGuestPlaybackRestricted) {
+        if (isGuestPlaybackRestricted || (isInRoom && !isHost && !isSyncing && bufferingTrackId == null)) {
           handleSyncState(event.state)
         }
       }
@@ -599,7 +604,7 @@ constructor(
 
             scope.launch {
               delay(1000)
-              if (isGuestPlaybackRestricted && smartResyncEnabled.value) {
+              if (isInRoom && !isHost && smartResyncEnabled.value) {
                 Timber.tag(TAG).d("Requesting fresh sync after reconnect (Smart Resync)")
                 requestSync()
               }
@@ -744,6 +749,7 @@ constructor(
 
     val connection = playerConnection ?: return
     val player = connection.player
+    if (player.currentMediaItem?.mediaId != pendingTrackId) return
 
     Timber.tag(TAG)
       .d(
@@ -782,6 +788,8 @@ constructor(
       isSyncing = false
     }
 
+    lastSyncedTrackId = pendingTrackId
+    lastSyncedIsPlaying = willPlay
     bufferingTrackId = null
     pendingSyncState = null
     bufferCompleteReceivedForTrack = null
@@ -942,21 +950,15 @@ constructor(
               .d("Guest: CHANGE_TRACK to ${track.title}, queue size=${action.queue?.size}")
 
             lastSyncActionTime = 0L
-
-            if (action.queue != null && action.queue.isNotEmpty()) {
-              val queueTitle = action.queueTitle
-              applyPlaybackState(
-                currentTrack = track,
-                isPlaying = false,
-                position = 0,
-                queue = action.queue,
-                queueTitle = queueTitle,
-              )
-            } else {
-
-              bufferingTrackId = track.id
-              syncToTrack(track, false, 0)
-            }
+            lastSyncedTrackId = track.id
+            lastSyncedIsPlaying = false
+            applyPlaybackState(
+              currentTrack = track,
+              isPlaying = false,
+              position = 0,
+              queue = action.queue,
+              queueTitle = action.queueTitle,
+            )
           }
         }
         PlaybackActions.SKIP_NEXT -> {
@@ -1168,6 +1170,16 @@ constructor(
     }
 
     bufferingTrackId = currentTrack.id
+    if (!bypassBuffer) {
+      bufferCompleteReceivedForTrack = null
+      pendingSyncState =
+        SyncStatePayload(
+          currentTrack = currentTrack,
+          isPlaying = isPlaying,
+          position = position,
+          lastUpdate = System.currentTimeMillis(),
+        )
+    }
     val generation = ++currentTrackGeneration
 
     scope.launch(Dispatchers.Main) {
@@ -1251,13 +1263,7 @@ constructor(
         } else {
 
           connection.pause()
-          pendingSyncState =
-            SyncStatePayload(
-              currentTrack = currentTrack,
-              isPlaying = isPlaying,
-              position = position,
-              lastUpdate = System.currentTimeMillis(),
-            )
+          // Keep any newer PLAY/PAUSE command received while preparing the track.
           applyPendingSyncIfReady()
           client.sendBufferReady(currentTrack.id)
         }
@@ -1497,6 +1503,7 @@ constructor(
           if (!canControlMusic || !isInRoom || isSyncing) return@collectLatest
 
           delay(500)
+          if (!canControlMusic || !isInRoom || isSyncing || bufferingTrackId != null) return@collectLatest
 
           Timber.tag(TAG).d("Sending SYNC_QUEUE with ${tracks.size} items")
           val queueTitle =
@@ -1574,9 +1581,8 @@ constructor(
   }
 
   fun requestSync() {
-    if (!isGuestPlaybackRestricted) {
-      Timber.tag(TAG)
-        .d("requestSync: not applicable (isGuestPlaybackRestricted=$isGuestPlaybackRestricted)")
+    if (!isInRoom || isHost) {
+      Timber.tag(TAG).d("requestSync: not applicable outside a guest session")
       return
     }
     Timber.tag(TAG).d("Requesting sync from server")
@@ -1613,7 +1619,10 @@ constructor(
       while (heartbeatJob?.isActive == true && isInRoom && isHost) {
         delay(10000L)
         playerConnection?.player?.let { player ->
-          if (player.playWhenReady && player.playbackState == Player.STATE_READY) {
+          if (
+            !isSyncing && bufferingTrackId == null &&
+              player.playWhenReady && player.playbackState == Player.STATE_READY
+          ) {
             val pos = player.currentPosition
             Timber.tag(TAG).d("Host heartbeat: sending PLAY at pos $pos")
             client.sendPlaybackAction(PlaybackActions.PLAY, position = pos)
