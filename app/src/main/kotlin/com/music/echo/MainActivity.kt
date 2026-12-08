@@ -397,6 +397,8 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     installSplashScreen()
     super.onCreate(savedInstanceState)
+    UpdateNotificationHelper.cancel(this)
+    saveUpdateAvailableState(this, false)
     echo.music.iad1tya.social.MeloUsChatRoute.fromIntent(intent)
 
     try {

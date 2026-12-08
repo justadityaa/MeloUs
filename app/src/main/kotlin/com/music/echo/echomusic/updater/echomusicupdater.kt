@@ -345,7 +345,7 @@ fun UpdateScreen(navController: NavHostController) {
                     } else {
                       val urlToDownload =
                         currentStatus.apkUrl
-                          ?: "https://github.com/EchoMusicApp/Echo-Music/releases/download/${currentStatus.version}/echomusic.apk"
+                          ?: "https://github.com/justadityaa/MeloUs/releases/download/${currentStatus.version}/echomusic.apk"
 
                       val constraints =
                         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -568,8 +568,11 @@ const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
 const val KEY_LAST_CHECKED_TIME = "last_checked_time"
 const val KEY_BETA_UPDATES = "beta_updates"
 const val KEY_UPDATE_AVAILABLE = "update_available"
+// Signed MeloUs releases are not published yet. Never offer upstream downloads.
+internal const val MELOUS_UPDATES_ENABLED = false
 
 fun getUpdateAvailableState(context: Context): Boolean {
+  if (!MELOUS_UPDATES_ENABLED) return false
   val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   return sharedPrefs.getBoolean(KEY_UPDATE_AVAILABLE, false)
 }
@@ -580,6 +583,7 @@ fun saveUpdateAvailableState(context: Context, available: Boolean) {
 }
 
 fun getAutoUpdateCheckSetting(context: Context): Boolean {
+  if (!MELOUS_UPDATES_ENABLED) return false
   val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   return sharedPrefs.getBoolean(KEY_AUTO_UPDATE_CHECK, true)
 }
@@ -592,6 +596,7 @@ fun saveAutoUpdateCheckSetting(context: Context, enabled: Boolean) {
 const val KEY_UPDATE_NOTIFICATIONS = "update_notifications"
 
 fun getUpdateNotificationsSetting(context: Context): Boolean {
+  if (!MELOUS_UPDATES_ENABLED) return false
   val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   return sharedPrefs.getBoolean(KEY_UPDATE_NOTIFICATIONS, true)
 }
@@ -672,9 +677,14 @@ suspend fun checkForUpdate(
     ) -> Unit,
   onError: () -> Unit,
 ) {
+  if (!MELOUS_UPDATES_ENABLED) {
+    saveUpdateAvailableState(context, false)
+    onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
+    return
+  }
   withContext(Dispatchers.IO) {
     try {
-      val url = URL("https://api.github.com/repos/EchoMusicApp/Echo-Music/releases/latest")
+      val url = URL("https://api.github.com/repos/justadityaa/MeloUs/releases/latest")
       val json = url.openStream().bufferedReader().use { it.readText() }
       val targetRelease = JSONObject(json)
 
@@ -694,7 +704,7 @@ suspend fun checkForUpdate(
         try {
           val changelogUrl =
             URL(
-              "https://github.com/EchoMusicApp/Echo-Music/releases/download/$tagWithPrefix/changelog.json",
+              "https://github.com/justadityaa/MeloUs/releases/download/$tagWithPrefix/changelog.json",
             )
           val changelogJson = changelogUrl.openStream().bufferedReader().use { it.readText() }
           val changelogData = JSONObject(changelogJson)
@@ -811,10 +821,11 @@ private fun openTimedStream(url: String): java.io.InputStream =
  */
 suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
   withContext(Dispatchers.IO) {
+    if (!MELOUS_UPDATES_ENABLED) return@withContext null
     try {
       val cleanCurrent = currentVersion.removePrefix("b").removePrefix("v").trim()
       val releasesJson =
-        openTimedStream("https://api.github.com/repos/EchoMusicApp/Echo-Music/releases")
+        openTimedStream("https://api.github.com/repos/justadityaa/MeloUs/releases")
           .bufferedReader()
           .use { it.readText() }
       val releases = JSONArray(releasesJson)
@@ -836,7 +847,7 @@ suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
       try {
         val changelogJson =
           openTimedStream(
-              "https://github.com/EchoMusicApp/Echo-Music/releases/download/$tag/changelog.json",
+              "https://github.com/justadityaa/MeloUs/releases/download/$tag/changelog.json",
             )
             .bufferedReader()
             .use { it.readText() }

@@ -18,7 +18,15 @@ object UpdateNotificationHelper {
   private const val CHANNEL_ID = "updates"
   private const val NOTIFICATION_ID = 1001
 
+  fun cancel(context: Context) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+  }
+
   fun showUpdateNotification(context: Context, versionName: String) {
+    if (!echo.music.iad1tya.echomusic.updater.MELOUS_UPDATES_ENABLED) {
+      cancel(context)
+      return
+    }
     val nm = context.getSystemService(NotificationManager::class.java)
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -31,7 +39,7 @@ object UpdateNotificationHelper {
       nm.createNotificationChannel(channel)
     }
 
-    val apkUrl = "https://echomusic.fun"
+    val apkUrl = "https://github.com/justadityaa/MeloUs/releases"
     val intent = Intent(Intent.ACTION_VIEW, apkUrl.toUri())
 
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -39,7 +47,7 @@ object UpdateNotificationHelper {
 
     val notif =
       NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_launcher_nobg)
+        .setSmallIcon(R.drawable.melous_notification)
         .setContentTitle(context.getString(R.string.update_available_title))
         .setContentText(versionName)
         .setContentIntent(pending)

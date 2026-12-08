@@ -94,17 +94,20 @@ internal object MeloUsPush {
     launch.putExtra(MeloUsChatRoute.EXTRA_THREAD, threadId)
     val pending = PendingIntent.getActivity(context, (uid + threadId).hashCode(), launch,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    val notification = NotificationCompat.Builder(context, CHANNEL)
-      .setSmallIcon(R.drawable.notification)
+    val builder = NotificationCompat.Builder(context, CHANNEL)
+      .setSmallIcon(R.drawable.melous_notification)
+      .setColor(0xFFC51C35.toInt())
       .setContentTitle(if (invitation) "MeloUs listening invitation" else "New MeloUs message")
       .setContentText(if (invitation) "Open MeloUs to view your invitation." else "Open MeloUs to read your private message.")
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setContentIntent(pending)
       .setAutoCancel(true)
-      .build()
+    if (Build.VERSION.SDK_INT >= 24) {
+      builder.addAction(MeloUsReply.action(context, uid, threadId, messageId))
+    }
     try {
-      manager.notify("melous-social-" + uid, threadId.hashCode(), notification)
+      manager.notify("melous-social-" + uid, threadId.hashCode(), builder.build())
       prefs.edit().putString(key, (recent + event).takeLast(200).joinToString("\n")).apply()
     } catch (_: SecurityException) { }
   }

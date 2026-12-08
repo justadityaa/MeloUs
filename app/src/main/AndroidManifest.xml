@@ -790,6 +790,7 @@
         </service>
 
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <receiver android:name="echo.music.iad1tya.social.MeloUsReplyReceiver" android:exported="false" />
         <service android:name="echo.music.iad1tya.social.MeloUsPushService" android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

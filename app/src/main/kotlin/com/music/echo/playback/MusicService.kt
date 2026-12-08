@@ -934,7 +934,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
 
     setMediaNotificationProvider(
       EchoNotificationProvider(this, { NOTIFICATION_ID }, CHANNEL_ID, R.string.music_player).apply {
-        setSmallIcon(R.drawable.ic_launcher_nobg)
+        setSmallIcon(R.drawable.melous_notification)
       },
     )
     player = createExoPlayer()
