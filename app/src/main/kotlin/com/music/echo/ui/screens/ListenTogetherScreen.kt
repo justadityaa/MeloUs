@@ -263,6 +263,22 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
           )
         }
 
+        item {
+          FilledTonalButton(
+            onClick = { navController.navigate("listen_together/chat") { launchSingleTop = true } },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.chat_msg),
+              contentDescription = null,
+              modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text("Open Room Chat", fontWeight = FontWeight.SemiBold)
+          }
+        }
+
         val connectedUsers = room.users.filter { it.isConnected }
         val currentUserIdValue = userId ?: ""
         item {
@@ -430,7 +446,7 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
 
             InstructionStep(
               title = "3. Sync Playback",
-              description = "The host controls the music. Everyone listens in perfect sync!",
+              description = "Both host and guests can control music together.",
             )
           }
         }

@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main", "feature/melous-relay" ]
+    branches: [ "main", "feature/melous-relay", "feature/melous-chat-ui" ]
   pull_request:
     branches: [ "main" ]
 
