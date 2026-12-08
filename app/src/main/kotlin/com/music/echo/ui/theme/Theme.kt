@@ -1,12 +1,9 @@
 package echo.music.iad1tya.ui.theme
 
 import android.graphics.Bitmap
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -15,7 +12,6 @@ import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
@@ -27,7 +23,7 @@ import echo.music.iad1tya.constants.AppFont
 import echo.music.iad1tya.constants.SelectedFontKey
 import echo.music.iad1tya.utils.rememberPreference
 
-val DefaultThemeColor = Color(0xFFED5564)
+val DefaultThemeColor = Color(0xFFA80720)
 
 @Composable
 fun echomusicTheme(
@@ -37,7 +33,6 @@ fun echomusicTheme(
   themeColor: Color = DefaultThemeColor,
   content: @Composable () -> Unit,
 ) {
-  val context = LocalContext.current
   val selectedFontValue by rememberPreference(SelectedFontKey, AppFont.SYSTEM.value)
   val customFontPathValue by rememberPreference(echo.music.iad1tya.constants.CustomFontPathKey, "")
 
@@ -64,10 +59,6 @@ fun echomusicTheme(
       }
     }
 
-  val useSystemDynamicColor =
-    !isMonochrome &&
-      (themeColor == DefaultThemeColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-
   val baseColorScheme =
     if (isMonochrome) {
       val dynamicMono =
@@ -78,8 +69,6 @@ fun echomusicTheme(
           style = PaletteStyle.Monochrome,
         )
       remember(dynamicMono) { dynamicMono.toGrayscaleColorScheme() }
-    } else if (useSystemDynamicColor) {
-      if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
       rememberDynamicColorScheme(
         seedColor = themeColor,
@@ -90,9 +79,13 @@ fun echomusicTheme(
     }
 
   val colorScheme =
-    remember(baseColorScheme, pureBlack, darkTheme, isMonochrome) {
+    remember(baseColorScheme, pureBlack, darkTheme, isMonochrome, themeColor) {
       if (darkTheme && pureBlack) {
-        baseColorScheme.pureBlack(true)
+        baseColorScheme.pureBlack(true).let { scheme ->
+          if (themeColor == DefaultThemeColor && !isMonochrome) {
+            scheme.copy(primary = Color(0xFFE43A50), onPrimary = Color(0xFF050505), primaryContainer = Color(0xFFA80720), onPrimaryContainer = Color(0xFFFFFFFF), onSurface = Color(0xFFE5E5E5))
+          } else scheme
+        }
       } else {
         baseColorScheme
       }
