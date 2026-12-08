@@ -34,7 +34,7 @@ class Client:
                 raw = msg.SerializeToString()
             data = pb.Envelope(type=kind, payload=raw).SerializeToString()
         else:
-            data = json.dumps({"type": kind, **({"payload": payload} if payload is not None else {})}).encode()
+            data = json.dumps({"type": kind, **({"payload": payload} if payload is not None else {})}, separators=(",", ":"))
         await self.socket.send(data)
 
     async def receive(self):
