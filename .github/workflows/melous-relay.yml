@@ -1,7 +1,7 @@
 name: MeloUs Own Relay Tests
 on:
   push:
-    branches: ["feature/melous-relay"]
+    branches: ["feature/melous-relay", "feature/melous-social-v2"]
 permissions:
   contents: read
 jobs:
