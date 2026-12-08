@@ -1439,6 +1439,7 @@ class ListenTogetherClient @Inject constructor(private val context: Context) {
       log(LogLevel.ERROR, "Cannot update room settings", "Not host")
       return
     }
+    log(LogLevel.INFO, "Requesting room permission", "allowParticipantControl=$allowParticipantControl")
     sendMessage(
       MessageTypes.UPDATE_ROOM_SETTINGS,
       UpdateRoomSettingsPayload(allowParticipantControl),
@@ -1463,6 +1464,7 @@ class ListenTogetherClient @Inject constructor(private val context: Context) {
       log(LogLevel.ERROR, "Cannot control playback", "Not allowed")
       return
     }
+    log(LogLevel.DEBUG, "Sending playback action", "role=${_role.value}, action=$action")
     sendMessage(
       MessageTypes.PLAYBACK_ACTION,
       PlaybackActionPayload(

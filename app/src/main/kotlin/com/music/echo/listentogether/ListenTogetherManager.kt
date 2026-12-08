@@ -483,7 +483,8 @@ constructor(
       }
       is ListenTogetherEvent.PlaybackSync -> {
         Timber.tag(TAG).d("PlaybackSync received: ${event.action.action}")
-        if (isSyncing) return
+        // The relay's incoming commands are authoritative even while local callbacks
+        // are suppressed. In particular, PLAY can immediately follow CHANGE_TRACK.
         handlePlaybackSync(event.action)
       }
       is ListenTogetherEvent.UserJoined -> {
@@ -491,6 +492,8 @@ constructor(
 
         if (isHost) {
           try {
+            // Reassert the server-side room permission on participant admission.
+            client.updateRoomSettings(true)
             val connection = playerConnection
             val player = connection?.player
             player?.currentMetadata?.let { metadata ->
@@ -514,7 +517,7 @@ constructor(
       }
       is ListenTogetherEvent.BufferComplete -> {
         Timber.tag(TAG).d("BufferComplete for track: ${event.trackId}")
-        if (!isHost && bufferingTrackId == event.trackId) {
+        if (bufferingTrackId == event.trackId) {
           bufferCompleteReceivedForTrack = event.trackId
           applyPendingSyncIfReady()
         }
@@ -1616,7 +1619,8 @@ constructor(
       while (heartbeatJob?.isActive == true && isInRoom && isHost) {
         delay(10000L)
         playerConnection?.player?.let { player ->
-          if (player.playWhenReady && player.playbackState == Player.STATE_READY) {
+          if (!isSyncing && bufferingTrackId == null &&
+            player.playWhenReady && player.playbackState == Player.STATE_READY) {
             val pos = player.currentPosition
             Timber.tag(TAG).d("Host heartbeat: sending PLAY at pos $pos")
             client.sendPlaybackAction(PlaybackActions.PLAY, position = pos)

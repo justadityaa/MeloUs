@@ -342,6 +342,12 @@ fun ListenTogetherSettings(
         items =
           listOf(
             Material3SettingsItem(
+              icon = painterResource(R.drawable.settings),
+              title = { Text(stringResource(R.string.listen_together_logs)) },
+              description = { Text("Inspect room permissions, playback messages and server errors") },
+              onClick = { showLogsDialog = true },
+            ),
+            Material3SettingsItem(
               icon = painterResource(R.drawable.person),
               title = { Text(stringResource(R.string.listen_together_blocked_users)) },
               description = {
