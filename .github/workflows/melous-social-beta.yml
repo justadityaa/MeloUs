@@ -1,0 +1,64 @@
+name: MeloUs 2.0 Signed Beta
+on:
+  push:
+    branches: ["feature/melous-social-v2"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Install owner Firebase client configuration
+        env:
+          MELOUS_FIREBASE_CONFIG: ${{ secrets.MELOUS_FIREBASE_CONFIG }}
+        run: |
+          set -euo pipefail
+          test -n "$MELOUS_FIREBASE_CONFIG"
+          mkdir -p app/src/debug
+          printf '%s' "$MELOUS_FIREBASE_CONFIG" > app/src/debug/google-services.json
+          python -c 'import json; d=json.load(open("app/src/debug/google-services.json")); assert d["project_info"]["project_id"]=="melous-68f73"; assert any(c["client_info"]["android_client_info"]["package_name"]=="echo.music.iad1tya.debug" for c in d["client"])'
+      - name: Verify and decode private signing key
+        env:
+          MELOUS_BETA_KEYSTORE: ${{ secrets.MELOUS_BETA_KEYSTORE }}
+          MELOUS_BETA_PASSWORD: ${{ secrets.MELOUS_BETA_PASSWORD }}
+          MELOUS_BETA_ALIAS: ${{ secrets.MELOUS_BETA_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$MELOUS_BETA_KEYSTORE" && test -n "$MELOUS_BETA_PASSWORD" && test -n "$MELOUS_BETA_ALIAS"
+          umask 077
+          printf '%s' "$MELOUS_BETA_KEYSTORE" | base64 -d > melous-beta.p12
+          keytool -list -v -keystore melous-beta.p12 -storepass:env MELOUS_BETA_PASSWORD -alias "$MELOUS_BETA_ALIAS" | grep -F 'E3:89:FA:4F:CF:2E:A3:35:EC:D9:A7:79:C9:32:A8:A4:11:51:87:63'
+      - name: Set up NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+      - name: Compile signed Google authentication beta
+        env:
+          MELOUS_BETA_PASSWORD: ${{ secrets.MELOUS_BETA_PASSWORD }}
+          MELOUS_BETA_ALIAS: ${{ secrets.MELOUS_BETA_ALIAS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew -PmelousSocialBeta assembleUniversalGmsDebug
+      - name: Verify APK certificate
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk -name '*.apk' | head -n1)
+          test -n "$APK"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
+          "$APKSIGNER" verify --print-certs "$APK" | grep -i 'e389fa4fcf2ea335ecd9a779c932a8a411518763'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeloUs-2.0-Authentication-Development
+          path: app/build/outputs/apk/**/*.apk
+      - name: Clean up private key
+        if: always()
+        run: rm -f melous-beta.p12

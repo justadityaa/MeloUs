@@ -503,12 +503,14 @@ class MainActivity : ComponentActivity() {
     }
 
     setContent {
-      echomusicApp(
-        playerConnection = playerConnection,
-        database = database,
-        downloadUtil = downloadUtil,
-        syncUtils = syncUtils,
-      )
+      echo.music.iad1tya.social.MeloUsAuthGate {
+        echomusicApp(
+          playerConnection = playerConnection,
+          database = database,
+          downloadUtil = downloadUtil,
+          syncUtils = syncUtils,
+        )
+      }
     }
   }
 

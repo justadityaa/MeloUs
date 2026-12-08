@@ -22,12 +22,11 @@ plugins {
 // com.spotify.music, tested on OriginOS 7 / India) to install Echo under that package.
 val vivoIslandPackage = project.findProperty("vivoIslandPackage")?.toString()?.takeIf { it.isNotBlank() }
 
-// google-services.json only matches the default package, so skip Firebase for vivo builds.
-val hasGoogleServicesConfig = file("google-services.json").exists() && vivoIslandPackage == null
-
-if (hasGoogleServicesConfig) {
+// Social beta uses only the owner's Firebase project, never the upstream analytics project.
+val socialBeta = project.hasProperty("melousSocialBeta") && vivoIslandPackage == null
+if (socialBeta) {
+  check(file("src/debug/google-services.json").exists()) { "MeloUs Firebase config missing" }
   apply(plugin = "com.google.gms.google-services")
-  apply(plugin = "com.google.firebase.crashlytics")
 }
 
 android {
@@ -39,8 +38,9 @@ android {
     applicationId = vivoIslandPackage ?: "echo.music.iad1tya"
     minSdk = 26
     targetSdk = 36
-    versionCode = 172
-    versionName = "1.4.11"
+    versionCode = 200
+    versionName = "2.0.0-beta1"
+    buildConfigField("Boolean", "MELOUS_SOCIAL_BETA", socialBeta.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     vectorDrawables.useSupportLibrary = true
@@ -147,10 +147,17 @@ android {
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     getByName("debug") {
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
-      storePassword = "android"
-      storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
+      if (socialBeta) {
+        keyAlias = System.getenv("MELOUS_BETA_ALIAS")
+        keyPassword = System.getenv("MELOUS_BETA_PASSWORD")
+        storePassword = System.getenv("MELOUS_BETA_PASSWORD")
+        storeFile = rootProject.file("melous-beta.p12")
+      } else {
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+        storePassword = "android"
+        storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
+      }
     }
   }
 
@@ -262,9 +269,13 @@ dependencies {
   implementation(project(":usbaudio"))
 
   // Firebase - GMS flavor only (excluded from F-Droid / FOSS builds)
-  "gmsImplementation"(platform("com.google.firebase:firebase-bom:35.2.0"))
-  "gmsImplementation"("com.google.firebase:firebase-analytics")
-  "gmsImplementation"("com.google.firebase:firebase-crashlytics")
+  implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+  implementation("com.google.firebase:firebase-auth")
+  implementation("com.google.firebase:firebase-firestore")
+  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+  implementation("androidx.credentials:credentials:1.5.0")
+  implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+  implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
   // GMS Location Services for high-accuracy weather AI context
   "gmsImplementation"(libs.play.services.location)
