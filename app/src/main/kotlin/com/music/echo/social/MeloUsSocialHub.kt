@@ -325,8 +325,9 @@ private fun SocialHub(db: FirebaseFirestore, uid: String, onClose: () -> Unit, o
                       catch (e: CancellationException) { throw e }
                       catch (_: Exception) { check(thread.get().await().exists()) }
                     }
-                    thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
+                    val message = thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
                       "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await()
+                    MeloUsPushDispatch.enqueue(context, uid, thread.id, message.id)
                   }
                 }) { Text("Listen Together") }
               }
@@ -522,6 +523,7 @@ private fun DocumentSnapshot.chatMessage(): ChatMessage? {
 
 @Composable
 private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title: String, activeRoom: String?, canSend: Boolean, onBack: () -> Unit, onJoinInvitation: (String) -> Unit, themeName: String, onNextTheme: () -> Unit) {
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val members = remember(uid, peer) { listOf(uid, peer).sorted() }
   val thread = remember(db, members) { db.collection("threads").document(members.joinToString("_")) }
@@ -620,8 +622,11 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
       TextButton(enabled = ready && !sending, onClick = {
         sending = true; error = null
         scope.launch {
-          try { thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
-            "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await() }
+          try {
+            val message = thread.collection("messages").add(mapOf("sender" to uid, "text" to "Listen together invitation",
+              "roomCode" to code, "createdAt" to FieldValue.serverTimestamp())).await()
+            MeloUsPushDispatch.enqueue(context, uid, thread.id, message.id)
+          }
           catch (e: CancellationException) { throw e }
           catch (_: Exception) { error = "Invitation not sent. Check connection and friendship." }
           finally { sending = false }
@@ -637,7 +642,8 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
         sending = true; error = null
         scope.launch {
           try {
-            thread.collection("messages").add(mapOf("sender" to uid, "text" to text, "createdAt" to FieldValue.serverTimestamp())).await()
+            val message = thread.collection("messages").add(mapOf("sender" to uid, "text" to text, "createdAt" to FieldValue.serverTimestamp())).await()
+            MeloUsPushDispatch.enqueue(context, uid, thread.id, message.id)
             if (draft.trim() == text) draft = ""
           } catch (e: CancellationException) { throw e }
           catch (_: Exception) { error = "Message not sent. Your draft is retained." }

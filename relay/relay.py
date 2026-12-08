@@ -141,6 +141,10 @@ async def playback(room, u, p):
     await broadcast(room, "sync_playback", {**p, "server_time": now()}, exclude=u["id"])
 
 async def handle(ws):
+    if getattr(getattr(ws, "request", None), "path", None) == "/push":
+        from push import handle_push
+        await handle_push(ws)
+        return
     u = None
     rate = []
     try:
