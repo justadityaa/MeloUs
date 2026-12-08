@@ -75,6 +75,7 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
   }
   if (ready && uid != null && profileReady == true) {
     MeloUsPresence(uid)
+    if (db != null) MeloUsIncomingNotifications(db, uid)
     content()
     return
   }
@@ -177,6 +178,85 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
           TextButton(onClick = { auth.signOut() }, enabled = !busy) { Text("Sign out") }
         }
       }
+    }
+  }
+}
+
+
+/**
+ * Local incoming alerts while the authenticated activity composition is alive.
+ * A trusted FCM sender is still required for reliable delivery after process death.
+ * Notification text is deliberately generic to protect private conversations.
+ */
+@Composable
+private fun MeloUsIncomingNotifications(db: FirebaseFirestore, uid: String) {
+  val context = LocalContext.current.applicationContext
+  DisposableEffect(db, uid) {
+    val channel = "melous_private_messages_v1"
+    val manager = context.getSystemService(android.app.NotificationManager::class.java)
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+      manager.createNotificationChannel(android.app.NotificationChannel(
+        channel, "MeloUs messages", android.app.NotificationManager.IMPORTANCE_HIGH
+      ).apply { description = "Private messages and listening invitations" })
+    }
+    val startedAt = System.currentTimeMillis()
+    val listeners = mutableMapOf<String, com.google.firebase.firestore.ListenerRegistration>()
+    val seen = mutableMapOf<String, MutableSet<String>>()
+    var disposed = false
+    fun notifyMessage(threadId: String, invitation: Boolean) {
+      if (disposed || FirebaseAuth.getInstance().currentUser?.uid != uid) return
+      if (android.os.Build.VERSION.SDK_INT >= 33 &&
+        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+          android.content.pm.PackageManager.PERMISSION_GRANTED) return
+      val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+      launch.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      val intent = android.app.PendingIntent.getActivity(context, threadId.hashCode(), launch,
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+      val notification = androidx.core.app.NotificationCompat.Builder(context, channel)
+        .setSmallIcon(echo.music.iad1tya.R.drawable.notification)
+        .setContentTitle(if (invitation) "MeloUs listening invitation" else "New MeloUs message")
+        .setContentText(if (invitation) "Open MeloUs to view your invitation." else "Open MeloUs to read your private message.")
+        .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+        .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
+        .setContentIntent(intent)
+        .setAutoCancel(true)
+        .build()
+      try { manager.notify("melous-social-" + uid, threadId.hashCode(), notification) }
+      catch (_: SecurityException) { /* Permission may have changed. */ }
+    }
+    val threads = db.collection("threads").whereArrayContains("members", uid)
+      .addSnapshotListener { snapshot, error ->
+        if (disposed || error != null || snapshot == null) return@addSnapshotListener
+        val docs = snapshot.documents
+        val ids = docs.map { it.id }.toSet()
+        (listeners.keys - ids).forEach { id -> listeners.remove(id)?.remove() }
+        docs.forEach { doc ->
+          if (listeners.containsKey(doc.id)) return@forEach
+          val known = seen.getOrPut(doc.id) { mutableSetOf() }
+          listeners[doc.id] = doc.reference.collection("messages")
+            .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(50)
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) messageListener@{ messages, failure ->
+              if (disposed || failure != null || messages == null || messages.metadata.isFromCache) return@messageListener
+              var incoming = false
+              var invitation = false
+              messages.documents.asReversed().forEach { message ->
+                if (message.metadata.hasPendingWrites()) return@forEach
+                val createdAt = message.getTimestamp("createdAt")?.toDate()?.time ?: return@forEach
+                if (known.add(message.id) && createdAt >= startedAt && message.getString("sender") != uid) {
+                  incoming = true
+                  invitation = invitation || message.getString("roomCode") != null
+                }
+              }
+              if (incoming) notifyMessage(doc.id, invitation)
+            }
+        }
+      }
+    onDispose {
+      disposed = true
+      threads.remove()
+      listeners.values.forEach { it.remove() }
+      seen.keys.forEach { manager.cancel("melous-social-" + uid, it.hashCode()) }
     }
   }
 }
