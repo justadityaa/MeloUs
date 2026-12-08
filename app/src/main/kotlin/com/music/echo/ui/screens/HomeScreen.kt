@@ -838,6 +838,12 @@ fun HomeScreen(
       ) {
         // No greeting header: Home opens on its filters, as YouTube Music does, with "Surprise me"
         // as the first of them.
+        if (!isPodcastPage) {
+          item(key = "melous_love_letter") {
+            MeloUsLoveLetter()
+          }
+        }
+
         item(key = "home_chips") {
           ChipsRow(
             chips =
