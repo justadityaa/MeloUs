@@ -144,7 +144,7 @@ constructor(
           if (currentTrackId != null && currentTrackId != lastSyncedTrackId) {
             Timber.tag(TAG)
               .d("[SYNC] Sending track change before play state: track = $currentTrackId")
-            player.currentMetadata?.let { metadata ->
+            player.currentMediaItem?.metadata?.let { metadata ->
               sendTrackChangeInternal(metadata)
               lastSyncedTrackId = currentTrackId
 
@@ -201,11 +201,10 @@ constructor(
           val trackId = mediaItem.mediaId
           if (trackId == lastSyncedTrackId) return
 
-          lastSyncedTrackId = trackId
-
-          lastSyncedIsPlaying = false
-
-          player.currentMetadata?.let { metadata ->
+          // Read metadata from the transition itself, not a potentially stale player snapshot.
+          mediaItem.metadata?.let { metadata ->
+            lastSyncedTrackId = trackId
+            lastSyncedIsPlaying = false
             Timber.tag(TAG).d("Host sending track change: ${metadata.title}")
             sendTrackChange(metadata)
 
@@ -272,12 +271,9 @@ constructor(
 
   private fun sendPlaybackActionWithSync(action: () -> Unit) {
     if (!canControlMusic) return
-    isSyncing = true
+    // Outgoing messages do not mutate the local player. Suppressing callbacks
+    // here loses subsequent media transitions (especially skip and autoplay).
     action()
-    scope.launch {
-      delay(300)
-      isSyncing = false
-    }
   }
 
   private fun refreshSyncCapabilities() {
@@ -285,26 +281,10 @@ constructor(
 
     connection.shouldBlockPlaybackChanges = { isGuestPlaybackRestricted }
 
-    connection.onSkipPrevious = {
-      try {
-        if (canControlMusic && !isSyncing) {
-          Timber.tag(TAG).d("Skip Previous triggered")
-          sendPlaybackActionWithSync { client.sendPlaybackAction(PlaybackActions.SKIP_PREV) }
-        }
-      } catch (e: Exception) {
-        Timber.tag(TAG).e(e, "Error in onSkipPrevious")
-      }
-    }
-    connection.onSkipNext = {
-      try {
-        if (canControlMusic && !isSyncing) {
-          Timber.tag(TAG).d("Skip Next triggered")
-          sendPlaybackActionWithSync { client.sendPlaybackAction(PlaybackActions.SKIP_NEXT) }
-        }
-      } catch (e: Exception) {
-        Timber.tag(TAG).e(e, "Error in onSkipNext")
-      }
-    }
+    // Media transitions publish the actual selected track. Relative skips can
+    // advance the receiver twice or choose a different song in a shuffled queue.
+    connection.onSkipPrevious = null
+    connection.onSkipNext = null
     connection.onRestartSong = {
       try {
         if (canControlMusic && !isSyncing) {
@@ -949,20 +929,15 @@ constructor(
 
             lastSyncActionTime = 0L
 
-            if (action.queue != null && action.queue.isNotEmpty()) {
-              val queueTitle = action.queueTitle
-              applyPlaybackState(
-                currentTrack = track,
-                isPlaying = false,
-                position = 0,
-                queue = action.queue,
-                queueTitle = queueTitle,
-              )
-            } else {
-
-              bufferingTrackId = track.id
-              syncToTrack(track, false, 0)
-            }
+            // Always load the exact shared ID, even without a queue. Never
+            // generate a separate recommendation queue on the receiving device.
+            applyPlaybackState(
+              currentTrack = track,
+              isPlaying = false,
+              position = 0,
+              queue = action.queue,
+              queueTitle = action.queueTitle,
+            )
           }
         }
         PlaybackActions.SKIP_NEXT -> {
@@ -1049,33 +1024,28 @@ constructor(
           if (queue != null) {
             Timber.tag(TAG).d("Guest: SYNC_QUEUE size=${queue.size}")
 
-            activeSyncJob?.cancel()
-
             scope.launch(Dispatchers.Main) {
-              if (playerConnection !== connection) return@launch
+              if (playerConnection !== connection || !isInRoom) return@launch
+              // A queue-only update must never replace the authoritative track.
+              if (bufferingTrackId != null) return@launch
               val player = connection.player
-
               val mediaItems = queue.map { track -> track.toMediaMetadata().toMediaItem() }
-
-              val currentId = player.currentMediaItem?.mediaId
-              var newIndex = -1
-              if (currentId != null) {
-                newIndex = mediaItems.indexOfFirst { it.mediaId == currentId }
-              }
+              val currentId = player.currentMediaItem?.mediaId ?: return@launch
+              val newIndex = mediaItems.indexOfFirst { it.mediaId == currentId }
+              if (newIndex == -1) return@launch
+              if (player.mediaItemCount == mediaItems.size &&
+                mediaItems.indices.all { player.getMediaItemAt(it).mediaId == mediaItems[it].mediaId }
+              ) return@launch
 
               val currentPos = player.currentPosition
-              val wasPlaying = player.isPlaying
-
+              val wasPlaying = player.playWhenReady
               connection.allowInternalSync = true
-              if (newIndex != -1) {
+              try {
                 player.setMediaItems(mediaItems, newIndex, currentPos)
-              } else {
-                player.setMediaItems(mediaItems)
-              }
-              connection.allowInternalSync = false
-
-              if (wasPlaying && !player.isPlaying) {
-                connection.play()
+                player.prepare()
+                player.playWhenReady = wasPlaying
+              } finally {
+                connection.allowInternalSync = false
               }
 
               try {
@@ -1174,6 +1144,13 @@ constructor(
     }
 
     bufferingTrackId = currentTrack.id
+    bufferCompleteReceivedForTrack = null
+    pendingSyncState = SyncStatePayload(
+      currentTrack = currentTrack,
+      isPlaying = isPlaying,
+      position = position,
+      lastUpdate = System.currentTimeMillis(),
+    )
     val generation = ++currentTrackGeneration
 
     scope.launch(Dispatchers.Main) {
@@ -1220,6 +1197,8 @@ constructor(
           player.setMediaItems(listOf(item), 0, position)
         }
 
+        player.shuffleModeEnabled = false
+        player.prepare()
         connection.seekTo(position)
 
         try {
@@ -1257,13 +1236,7 @@ constructor(
         } else {
 
           connection.pause()
-          pendingSyncState =
-            SyncStatePayload(
-              currentTrack = currentTrack,
-              isPlaying = isPlaying,
-              position = position,
-              lastUpdate = System.currentTimeMillis(),
-            )
+          // PLAY/PAUSE may already have arrived after CHANGE_TRACK; do not overwrite it.
           applyPendingSyncIfReady()
           client.sendBufferReady(currentTrack.id)
         }
@@ -1272,7 +1245,7 @@ constructor(
       } finally {
         connection.allowInternalSync = false
         delay(200)
-        isSyncing = false
+        if (currentTrackGeneration == generation) isSyncing = false
       }
     }
   }
@@ -1467,7 +1440,14 @@ constructor(
 
     val currentQueue =
       try {
-        playerConnection?.queueWindows?.value?.map { it.toTrackInfo() }
+        playerConnection?.player?.let { player ->
+          val timeline = player.currentTimeline
+          (0 until timeline.windowCount).map { index ->
+            timeline.getWindow(index, androidx.media3.common.Timeline.Window()).toTrackInfo()
+          }.filter { it.id != "unknown" }.take(500).let { tracks ->
+            if (tracks.any { it.id == trackInfo.id }) tracks else listOf(trackInfo)
+          }
+        }
       } catch (e: Exception) {
         Timber.tag(TAG).e(e, "Failed to get current queue")
         null
@@ -1503,6 +1483,9 @@ constructor(
           if (!canControlMusic || !isInRoom || isSyncing) return@collectLatest
 
           delay(500)
+          if (!canControlMusic || !isInRoom || isSyncing || bufferingTrackId != null) return@collectLatest
+          val currentId = playerConnection?.player?.currentMediaItem?.mediaId
+          if (currentId == null || tracks.none { it.id == currentId }) return@collectLatest
 
           Timber.tag(TAG).d("Sending SYNC_QUEUE with ${tracks.size} items")
           val queueTitle =
@@ -1516,7 +1499,7 @@ constructor(
             client.sendPlaybackAction(
               PlaybackActions.SYNC_QUEUE,
               queueTitle = queueTitle,
-              queue = tracks,
+              queue = tracks.take(500),
             )
           }
         }
