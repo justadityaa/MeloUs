@@ -151,16 +151,7 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
           && (!('roomCode' in request.resource.data) || (request.resource.data.roomCode is string
-            && request.resource.data.roomCode.matches('^[A-Z0-9]{8}
-        allow update, delete: if false;
-      }
-    }
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}
-)
+            && request.resource.data.roomCode.matches('^[A-Z0-9]{8}$')
             && request.resource.data.text == 'Listen together invitation'))
           && request.resource.data.createdAt == request.time;
         allow update, delete: if false;
