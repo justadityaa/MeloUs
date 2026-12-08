@@ -913,3 +913,6 @@ enum class RecommendationSource {
 val RecommendationSourceKey = stringPreferencesKey("recommendation_source")
 val DismissDesktopReleaseBannerKey = booleanPreferencesKey("dismissDesktopReleaseBanner")
 val LanSyncEnabledKey = booleanPreferencesKey("lanSyncEnabled")
+
+// Versioned acceptance for the MeloUs startup terms card.
+val MeloUsTermsAcceptedVersionKey = intPreferencesKey("melousTermsAcceptedVersion")

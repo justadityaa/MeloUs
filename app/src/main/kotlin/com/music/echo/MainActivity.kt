@@ -1140,8 +1140,7 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(Unit) {
           val prefs = context.dataStore.data.first()
-          val lastOpened = prefs[echo.music.iad1tya.constants.LastOpenedVersionCodeKey] ?: -1
-          if (lastOpened < BuildConfig.VERSION_CODE) {
+          if (prefs[echo.music.iad1tya.constants.MeloUsTermsAcceptedVersionKey] != 1) {
             showWelcomeDialog = true
           }
         }
@@ -2014,6 +2013,7 @@ class MainActivity : ComponentActivity() {
                 showWelcomeDialog = false
                 coroutineScope.launch {
                   context.dataStore.edit {
+                    it[echo.music.iad1tya.constants.MeloUsTermsAcceptedVersionKey] = 1
                     it[echo.music.iad1tya.constants.LastOpenedVersionCodeKey] =
                       BuildConfig.VERSION_CODE
                   }
