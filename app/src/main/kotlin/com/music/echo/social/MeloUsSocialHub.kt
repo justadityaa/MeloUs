@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -571,6 +572,8 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
   var menu by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val wallpaper = remember(uid, peer) { MeloUsWallpaperState(context.applicationContext, uid, peer) }
+  LaunchedEffect(wallpaper) { wallpaper.load() }
   val members = remember(uid, peer) { listOf(uid, peer).sorted() }
   val thread = remember(db, members) { db.collection("threads").document(members.joinToString("_")) }
   var ready by remember(thread) { mutableStateOf(false) }
@@ -634,6 +637,7 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Chat options") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
           DropdownMenuItem(text = { Text("Theme · "+themeName) }, onClick = { menu = false; onNextTheme() })
+          DropdownMenuItem(text = { Text("Chat wallpaper") }, onClick = { menu = false; wallpaper.showPicker = true })
           if (canSend) DropdownMenuItem(text = { Text("Private nickname") }, onClick = { menu = false; onNickname() })
           if (onRemove != null) DropdownMenuItem(text = { Text("Remove friend") }, onClick = { menu = false; onRemove() })
           DropdownMenuItem(text = { Text("Block") }, onClick = { menu = false; onBlock() })
@@ -648,15 +652,19 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (!ready && error != null) TextButton(onClick = { retry++ }) { Text("Retry") }
     if (!ready && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, reverseLayout = true,
-      verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
+      MeloUsWallpaperBackground(wallpaper, Modifier.matchParentSize())
+      LazyColumn(Modifier.fillMaxSize().padding(horizontal = 4.dp), state = listState, reverseLayout = true,
+      verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
       items(messages, key = { it.id }) { msg ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.sender == uid) Arrangement.End else Arrangement.Start) {
           if (msg.sender != uid) {
             SocialAvatar(avatar, title, 24)
             Spacer(Modifier.width(6.dp))
           }
-          Surface(color = if (msg.sender == uid) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color(0xFF242424),
+          Surface(color = if (msg.sender == uid) {
+            if (wallpaper.choice != "none") Color(0xFF711B2F) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+          } else Color(0xFF242424),
             shape = RoundedCornerShape(20.dp), modifier = Modifier.widthIn(max = 275.dp)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
               SelectionContainer { Text(msg.text, color = Color.White) }
@@ -686,6 +694,7 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
         }) { Text(if (loadingOlder) "Loading…" else "Load older messages") }
       }
     }
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
       OutlinedTextField(draft, { draft = it.take(4000) }, enabled = canSend, placeholder = { Text(if (canSend) "Message…" else "Conversation read only") },
         modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(28.dp),
@@ -705,6 +714,7 @@ private fun PrivateChat(db: FirebaseFirestore, uid: String, peer: String, title:
       }) { Icon(Icons.Default.Send, contentDescription = if (sending) "Sending" else "Send") }
     }
   }
+  MeloUsWallpaperPicker(wallpaper)
   inviteToJoin?.let { code ->
     AlertDialog(onDismissRequest = { inviteToJoin = null }, title = { Text("Open listening invitation?") },
       text = { Text("The room code will be filled in. Join only if you want to, and leave any current room first.") },
