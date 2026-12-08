@@ -121,6 +121,16 @@ fun ListenTogetherScreen(navController: NavController, showTopBar: Boolean = fal
 
   var savedUsername by rememberPreference(ListenTogetherUsernameKey, "")
   var roomCodeInput by rememberSaveable { mutableStateOf("") }
+  val inviteHandle = navController.currentBackStackEntry?.savedStateHandle
+  val invitedRoom by remember(inviteHandle) {
+    inviteHandle?.getStateFlow("melous_invited_room", "") ?: kotlinx.coroutines.flow.MutableStateFlow("")
+  }.collectAsState()
+  LaunchedEffect(invitedRoom) {
+    if (invitedRoom.matches(Regex("^[A-Z0-9]{8}$"))) {
+      roomCodeInput = invitedRoom
+      inviteHandle?.set("melous_invited_room", "")
+    }
+  }
   var usernameInput by rememberSaveable { mutableStateOf(savedUsername) }
 
   var isCreatingRoom by rememberSaveable { mutableStateOf(false) }

@@ -69,6 +69,7 @@ fun MeloUsAuthGate(content: @Composable () -> Unit) {
     }
   }
   if (ready && uid != null && profileReady == true) {
+    MeloUsPresence(uid)
     content()
     return
   }
