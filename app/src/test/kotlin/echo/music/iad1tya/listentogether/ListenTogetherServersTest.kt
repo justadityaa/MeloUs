@@ -44,18 +44,18 @@ class ListenTogetherServersTest {
   fun parseServerUsesDefaultsWhenFieldsAreMissingNullOrBlank() {
     val missingFields = ListenTogetherServers.parseServer("{}")
     assertNotNull(missingFields)
-    assertEquals("Hugging Face Sync", missingFields?.name)
-    assertEquals("wss://devilmi-vivi-music-listen-together.hf.space", missingFields?.url)
-    assertEquals("Global - VIVIDH", missingFields?.location)
+    assertEquals("MeloUs Server", missingFields?.name)
+    assertEquals("wss://melous-relay.onrender.com/ws", missingFields?.url)
+    assertEquals("Singapore", missingFields?.location)
 
     val nullAndBlankFields =
       ListenTogetherServers.parseServer(
         """{"name": null, "serverUrl": "   ", "region": ""}""",
       )
     assertNotNull(nullAndBlankFields)
-    assertEquals("Hugging Face Sync", nullAndBlankFields?.name)
-    assertEquals("wss://devilmi-vivi-music-listen-together.hf.space", nullAndBlankFields?.url)
-    assertEquals("Global - VIVIDH", nullAndBlankFields?.location)
+    assertEquals("MeloUs Server", nullAndBlankFields?.name)
+    assertEquals("wss://melous-relay.onrender.com/ws", nullAndBlankFields?.url)
+    assertEquals("Singapore", nullAndBlankFields?.location)
   }
 
   @Test
@@ -113,8 +113,8 @@ class ListenTogetherServersTest {
     val store = ListenTogetherServerStore(fetcher = { remoteServer })
 
     assertEquals(ListenTogetherServers.FALLBACK_SERVERS, store.servers)
-    assertEquals("wss://metroserverx.meowery.eu/ws", store.defaultServerUrl)
-    assertNotNull(store.findByUrl("wss://metroserverx.meowery.eu/ws"))
+    assertEquals("wss://melous-relay.onrender.com/ws", store.defaultServerUrl)
+    assertNotNull(store.findByUrl("wss://melous-relay.onrender.com/ws"))
     assertNull(store.findByUrl("wss://unknown.example.com/ws"))
 
     store.refresh()

@@ -233,7 +233,7 @@ val DisableScreenshotKey = booleanPreferencesKey("disableScreenshot")
 
 val EnableGoogleCastKey = booleanPreferencesKey("enableGoogleCast")
 
-val ListenTogetherServerUrlKey = stringPreferencesKey("listenTogetherServerUrl")
+val ListenTogetherServerUrlKey = stringPreferencesKey("listenTogetherServerUrlMeloUsV2")
 val ListenTogetherUsernameKey = stringPreferencesKey("listenTogetherUsername")
 val EnableListenTogetherKey = booleanPreferencesKey("enableListenTogether")
 val ListenTogetherAutoApprovalKey = booleanPreferencesKey("listenTogetherAutoApproval")
@@ -242,11 +242,11 @@ val ListenTogetherSmartResyncKey = booleanPreferencesKey("listenTogetherSmartRes
 val ListenTogetherBlockedUsersKey = stringPreferencesKey("listenTogetherBlockedUsers")
 val ListenTogetherInTopBarKey = booleanPreferencesKey("listenTogetherInTopBar")
 
-val ListenTogetherSessionTokenKey = stringPreferencesKey("listenTogetherSessionToken")
-val ListenTogetherRoomCodeKey = stringPreferencesKey("listenTogetherRoomCode")
-val ListenTogetherUserIdKey = stringPreferencesKey("listenTogetherUserId")
-val ListenTogetherIsHostKey = booleanPreferencesKey("listenTogetherIsHost")
-val ListenTogetherSessionTimestampKey = longPreferencesKey("listenTogetherSessionTimestamp")
+val ListenTogetherSessionTokenKey = stringPreferencesKey("listenTogetherSessionTokenMeloUsV2")
+val ListenTogetherRoomCodeKey = stringPreferencesKey("listenTogetherRoomCodeMeloUsV2")
+val ListenTogetherUserIdKey = stringPreferencesKey("listenTogetherUserIdMeloUsV2")
+val ListenTogetherIsHostKey = booleanPreferencesKey("listenTogetherIsHostMeloUsV2")
+val ListenTogetherSessionTimestampKey = longPreferencesKey("listenTogetherSessionTimestampMeloUsV2")
 
 val LastFMSessionKey = stringPreferencesKey("lastfmSession")
 val LastFMUsernameKey = stringPreferencesKey("lastfmUsername")

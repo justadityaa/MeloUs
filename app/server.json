@@ -1,5 +1,5 @@
 {
-  "name": "Metrolist Server",
-  "region": "Poland",
-  "serverUrl": "wss://metroserverx.meowery.eu/ws"
+  "name": "MeloUs Server",
+  "region": "Singapore",
+  "serverUrl": "wss://melous-relay.onrender.com/ws"
 }

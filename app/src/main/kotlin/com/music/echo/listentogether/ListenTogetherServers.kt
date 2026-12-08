@@ -28,19 +28,19 @@ data class ListenTogetherServer(
 object ListenTogetherServers {
   private const val TAG = "ListenTogetherServers"
   internal const val SERVER_JSON_URL =
-    "https://raw.githubusercontent.com/EchoMusicApp/Echo-Music/refs/heads/main/app/server.json"
+    "https://raw.githubusercontent.com/justadityaa/MeloUs/feature/melous-relay/app/server.json"
 
-  private const val DEFAULT_REMOTE_NAME = "Hugging Face Sync"
-  private const val DEFAULT_REMOTE_URL = "wss://devilmi-vivi-music-listen-together.hf.space"
-  private const val DEFAULT_REMOTE_REGION = "Global - VIVIDH"
+  private const val DEFAULT_REMOTE_NAME = "MeloUs Server"
+  private const val DEFAULT_REMOTE_URL = "wss://melous-relay.onrender.com/ws"
+  private const val DEFAULT_REMOTE_REGION = "Singapore"
 
   internal val FALLBACK_SERVERS =
     listOf(
       ListenTogetherServer(
-        name = "Metrolist Server",
-        url = "wss://metroserverx.meowery.eu/ws",
-        location = "Poland",
-        operator = "Metrolist",
+        name = "MeloUs Server",
+        url = "wss://melous-relay.onrender.com/ws",
+        location = "Singapore",
+        operator = "MeloUs",
       ),
     )
 
